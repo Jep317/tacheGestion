@@ -169,11 +169,16 @@ class WidgetTaches : AppWidgetProvider() {
             effacer.data = Uri.parse("taches://filtre/$id/effacer")
             v.setOnClickPendingIntent(R.id.filtre_effacer, activite(ctx, 7, effacer))
             v.setOnClickPendingIntent(R.id.vide, activite(ctx, 2, Intent(ctx, MainActivity::class.java)))
-            v.setOnClickPendingIntent(R.id.btn_ajouter, activite(ctx, 3, Intent(ctx, AjoutActivity::class.java)))
-            v.setOnClickPendingIntent(
-                R.id.btn_dicter,
-                activite(ctx, 4, Intent(ctx, AjoutActivity::class.java).putExtra(AjoutActivity.VOCAL, true)),
-            )
+            // Sur l'onglet Notes, ce qu'on ajoute est une note (affichée tout de suite dans « À trier » des notes).
+            // Une adresse par widget et par onglet, pour que chaque widget garde son propre bouton.
+            val surNotes = onglet(ctx, id) == NOTES
+            fun ajout(vocal: Boolean) = Intent(ctx, AjoutActivity::class.java).apply {
+                data = Uri.parse("taches://ajout/$id/" + (if (surNotes) "note" else "vrac") + (if (vocal) "/vocal" else ""))
+                if (vocal) putExtra(AjoutActivity.VOCAL, true)
+                if (surNotes) putExtra(AjoutActivity.TYPE, "note")
+            }
+            v.setOnClickPendingIntent(R.id.btn_ajouter, activite(ctx, 3, ajout(false)))
+            v.setOnClickPendingIntent(R.id.btn_dicter, activite(ctx, 4, ajout(true)))
             v.setOnClickPendingIntent(R.id.btn_courses, activite(ctx, 6, Intent(ctx, CoursesActivity::class.java)))
             val actu = Intent(ctx, WidgetTaches::class.java).setAction(ACTUALISER)
             v.setOnClickPendingIntent(
@@ -252,10 +257,18 @@ class Fabrique(private val ctx: Context, private val widgetId: Int) : RemoteView
 
     /** Onglet Notes : notes et idées rangées par sujet et groupe, repliés par défaut (toucher pour déplier). */
     private fun construireNotes(items: List<Supabase.Item>): List<Ligne> {
-        val notes = items.filter { it.type == "note" || it.type == "idee" }
-        if (notes.isEmpty()) return listOf(Ligne.Info("Pas encore de notes. Dicte par exemple « note : code du portail 1234 », Claude la rangera ici."))
+        val toutes = items.filter { it.type == "note" || it.type == "idee" }
+        val aTrier = toutes.filter { it.etat == "a_trier" }
+        val notes = toutes.filter { it.etat != "a_trier" }
+        if (toutes.isEmpty()) return listOf(Ligne.Info("Pas encore de notes. Touche ＋ ou 🎤 ici : la note s'affiche tout de suite, Claude la rangera ensuite."))
         val ouverts = WidgetTaches.sectionsOuvertes(ctx, widgetId)
         val res = mutableListOf<Ligne>()
+        // Notes pas encore rangées par Claude : en tête, dépliées par défaut (toucher le titre pour replier).
+        if (aTrier.isNotEmpty()) {
+            val ouvert = "n:a_trier" !in ouverts
+            res += Ligne.Entete("À trier", aTrier.size, "n:a_trier", ouvert)
+            if (ouvert) aTrier.forEach { res += Ligne.Tache(it) }
+        }
         val groupes = notes.groupBy { it.projet?.takeIf { p -> p.isNotBlank() } }
         val noms = groupes.keys.filterNotNull().sortedBy { it.lowercase(Locale.FRANCE) }
         for (nom in noms) {
@@ -275,7 +288,7 @@ class Fabrique(private val ctx: Context, private val widgetId: Int) : RemoteView
             }
         }
         groupes[null]?.let { g ->
-            if (noms.isEmpty()) {
+            if (noms.isEmpty() && aTrier.isEmpty()) {
                 res += Ligne.Entete("Notes et idées", g.size)
                 g.forEach { res += Ligne.Tache(it) }
             } else {
@@ -366,14 +379,18 @@ class Fabrique(private val ctx: Context, private val widgetId: Int) : RemoteView
 
     /** Une note comme un article : titre en serif, deux lignes d'aperçu, catégorie et temps de lecture. */
     private fun vueNote(i: Supabase.Item) = RemoteViews(ctx.packageName, R.layout.ligne_note).apply {
-        setTextViewText(R.id.titre, i.libelle)
-        val apercu = Article.texteSimple(i.details).takeIf { it.isNotEmpty() && it != i.libelle }
+        // Note pas encore triée : pas de titre, on montre le début du texte puis la suite en extrait.
+        val brut = i.etat == "a_trier" && i.titre.isNullOrBlank()
+        val premiere = i.texteBrut.lineSequence().first().trim()
+        val titre = if (brut && premiere.length > 80) premiere.take(77).trimEnd() + "…" else if (brut) premiere else i.libelle
+        setTextViewText(R.id.titre, titre)
+        val apercu = (if (brut) i.texteBrut.trim().takeIf { it != titre } else Article.texteSimple(i.details).takeIf { it.isNotEmpty() && it != i.libelle })
         setTextViewText(R.id.extrait, apercu ?: "")
         setViewVisibility(R.id.extrait, if (apercu == null) View.GONE else View.VISIBLE)
         val m = mutableListOf<String>()
         i.categorie?.let { m += it }
         if (i.type == "idee") m += "Idée"
-        if (apercu != null) m += "${Article.tempsDeLecture(i.details)} min de lecture"
+        if (apercu != null) m += "${Article.tempsDeLecture(if (brut) i.texteBrut else i.details)} min de lecture"
         setTextViewText(R.id.meta, m.joinToString(" · "))
         setViewVisibility(R.id.meta, if (m.isEmpty()) View.GONE else View.VISIBLE)
         setOnClickFillInIntent(R.id.ligne, Details.intention(i))
