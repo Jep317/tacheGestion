@@ -226,6 +226,8 @@ const TYPES_TACHE = ['tache', 'course'];
 const NIVEAUX_MAX = 3; // une tâche, ses sous-tâches, et leurs sous-tâches
 function trouver(id) { return etat.items.find((i) => i.id === id) || etat.horsListe.get(id); }
 function libelle(i) { return i ? (i.titre || i.texte_brut) : ''; }
+// Texte à modifier : les details, ou, pour un élément encore sans titre ni texte, ce qui a été écrit ou dicté.
+function texteDe(i) { return i.details || (i.titre ? '' : i.texte_brut || ''); }
 function estTache(i) { return TYPES_TACHE.includes(i.type); }
 /** Sous-tâches encore ouvertes, dans l'ordre fixé par Claude. */
 function sousTaches(id) { return etat.items.filter((i) => i.parent_id === id && estTache(i)); }
@@ -560,12 +562,12 @@ function infosDe(i, parent) {
 function fiche(i, { niveau, cocher, cleOuvert, parent, notes, brut }) {
   const parties = [];
   const note = TYPES_NOTES.includes(i.type);
-  if (!etat.edition.has(cleOuvert) || i.etat === 'a_trier') {
+  if (!etat.edition.has(cleOuvert)) {
     if (i.details) parties.push(note ? `<div class="description article">${rendreMarkdown(i.details)}</div>` : `<div class="description">${echap(i.details)}</div>`);
-    else if (note && i.etat !== 'a_trier') parties.push(`<button type="button" class="description vide-note" data-editer="${echap(cleOuvert)}">✏️ Écrire le texte de la note</button>`);
+    else if (note && !brut) parties.push(`<button type="button" class="description vide-note" data-editer="${echap(cleOuvert)}">✏️ Écrire le texte de la note</button>`);
   } else parties.push(`<textarea class="description description-edit${note ? ' note' : ''}" rows="${note ? 3 : 1}" data-edition="details" data-id="${i.id}" data-cle="${echap(cleOuvert)}"
-    aria-label="${note ? 'Texte de la note' : 'Description'}" placeholder="${note ? 'Écris le texte de ta note…' : 'Ajouter une description…'}">${echap(i.details || '')}</textarea>`);
-  if (etat.edition.has(cleOuvert) && i.etat !== 'a_trier') parties.push(`<div class="fin-edition"><button type="button" class="principal petit-bouton" data-fin-edition="${echap(cleOuvert)}">Terminé</button></div>`);
+    aria-label="${note ? 'Texte de la note' : 'Description'}" placeholder="${note ? 'Écris le texte de ta note…' : 'Ajouter une description…'}">${echap(texteDe(i))}</textarea>`);
+  if (etat.edition.has(cleOuvert)) parties.push(`<div class="fin-edition"><button type="button" class="principal petit-bouton" data-fin-edition="${echap(cleOuvert)}">Terminé</button></div>`);
   parties.push(infosDe(i, parent));
   if (!brut && !note && i.texte_brut && i.texte_brut !== i.titre && i.texte_brut !== i.details) {
     parties.push(`<p class="dicte" title="Ce que tu as dicté ou écrit">« ${echap(i.texte_brut)} »</p>`);
@@ -919,21 +921,21 @@ function carte(i, { cocher = true, niveau = 0, contexte = false, raison = '', ar
 
   let detail = '';
   if (ouvert) detail = fiche(i, { niveau, cocher, cleOuvert, parent, notes, brut });
-  // Fiche ouverte : le titre se modifie sur place (sauf « à trier », que Claude n'a pas encore rangé).
-  const modifiable = ouvert && !brut && i.etat !== 'a_trier';
+  // Fiche ouverte : le titre se modifie sur place, même « à trier » (un élément sans titre en reçoit un).
+  const modifiable = ouvert;
   const editable = modifiable && etat.edition.has(cleOuvert);
   let html = `<li class="item${brut ? ' brut' : ''}${niveau ? ' sous-tache' : ''}${ouvert ? ' ouvert' : ''}" data-id="${i.id}">
     ${cocher ? `<button class="case" data-action="fait" data-id="${i.id}" aria-label="Marquer comme fait" title="Fait"></button>` : '<span></span>'}
     <div class="corps" data-action="ouvrir" data-id="${i.id}" data-ouvrir="${cleOuvert}">
       ${editable ? `<textarea class="titre titre-edit" rows="1" data-edition="titre" data-id="${i.id}" data-cle="${echap(cleOuvert)}" maxlength="200"
-        aria-label="Titre" placeholder="Titre" enterkeyhint="done">${echap(libelle(i))}</textarea>` : `<div class="titre">${echap(libelle(i))}</div>`}
+        aria-label="Titre" placeholder="Titre" enterkeyhint="done">${echap(i.titre || '')}</textarea>` : `<div class="titre">${echap(libelle(i))}</div>`}
       ${raison ? `<div class="raison">${echap(raison)}</div>` : ''}
       ${!ouvert && TYPES_NOTES.includes(i.type) && i.details ? `<div class="extrait">${echap(texteSimple(i.details).slice(0, 220))}</div>` : ''}
       ${ouvert ? (prog.total ? `<div class="meta">${tags[tags.findIndex((t) => t.includes('data-action="arbre"'))] || ''}</div>` : '')
         : tags.length ? `<div class="meta">${tags.join('')}</div>` : ''}
     </div>
     ${ouvert ? `<div class="icones-fiche">
-      ${TYPES_NOTES.includes(i.type) && i.etat !== 'a_trier' && EN_GRAND_POSSIBLE ? `<button type="button" class="icone-fiche" data-en-grand="${i.id}" aria-label="Ouvrir en grand" title="Ouvrir en grand">⤢</button>` : ''}
+      ${TYPES_NOTES.includes(i.type) && EN_GRAND_POSSIBLE ? `<button type="button" class="icone-fiche" data-en-grand="${i.id}" aria-label="Ouvrir en grand" title="Ouvrir en grand">⤢</button>` : ''}
       <button type="button" class="icone-fiche" data-reglages="${echap(cleOuvert)}" aria-expanded="${etat.reglages.has(cleOuvert)}" aria-label="Réglages" title="Réglages">⚙</button>
       ${modifiable && !editable ? `<button type="button" class="icone-fiche crayon" data-editer="${echap(cleOuvert)}" aria-label="Modifier le titre et le texte" title="Modifier">✏️</button>` : ''}
     </div>` : ''}
@@ -1201,12 +1203,13 @@ function ecrireNote(item, { fenetre = false } = {}) {
     libelleFin: fenetre ? 'Fermer' : 'Terminé',
     enGrand: !fenetre && EN_GRAND_POSSIBLE ? () => ouvrirEnGrand(item) : null,
     fermer: () => { if (fenetre) window.close(); else document.title = titreAvant; },
-    titre: libelle(item),
-    details: item.details || '',
+    titre: item.titre || '',
+    details: texteDe(item),
     enregistrer: async (v, avant) => {
       const champs = {};
       if (v.titre && v.titre !== avant.titre) champs.titre = v.titre;
-      if (v.details !== avant.details) champs.details = v.details || null;
+      // Un élément sans titre ni texte : son texte écrit ou dicté est enregistré avec le premier titre.
+      if (v.details !== avant.details || (champs.titre && !item.titre && !item.details)) champs.details = v.details || null;
       if (!Object.keys(champs).length) return true;
       const ancien = { id: item.id, titre: item.titre ?? null, details: item.details ?? null };
       Object.assign(item, champs); // tout de suite, pour qu'un rechargement ne remette pas l'ancien texte
@@ -1226,13 +1229,17 @@ async function enregistrerEdition(c) {
   let v = c.value.replace(/\s+$/, '');
   if (champ === 'titre') {
     v = v.replace(/\s+/g, ' ').trim();
-    if (!v) { c.value = libelle(item); ajusterHauteurDe(c); return; } // un titre ne peut pas être vide
+    if (!v) { c.value = item.titre || ''; ajusterHauteurDe(c); return; } // un titre ne peut pas être vide
   }
-  const avant = champ === 'titre' ? libelle(item) : (item.details || '');
+  const avant = champ === 'titre' ? (item.titre || '') : texteDe(item);
   if (v === avant) return;
-  const ancien = item[champ] ?? null;
-  item[champ] = v || null; // tout de suite, pour qu'un rechargement ne remette pas l'ancien texte
-  if (await majItem({ id: item.id, [champ]: ancien }, { [champ]: v || null })) toast('Enregistré.');
+  const champs = { [champ]: v || null };
+  // Premier titre d'un élément brut : son texte devient le texte de la fiche, pour ne pas le perdre de vue.
+  if (champ === 'titre' && !item.titre && !item.details && item.texte_brut && item.texte_brut !== v) champs.details = item.texte_brut;
+  const ancien = { id: item.id };
+  for (const k in champs) ancien[k] = item[k] ?? null;
+  Object.assign(item, champs); // tout de suite, pour qu'un rechargement ne remette pas l'ancien texte
+  if (await majItem(ancien, champs)) toast('Enregistré.');
 }
 document.addEventListener('input', (e) => { if (e.target.matches?.('[data-edition]')) ajusterHauteurDe(e.target); });
 function quitterEdition(cle) {
@@ -1267,7 +1274,7 @@ document.addEventListener('keydown', (e) => {
   } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); quitterEdition(c.dataset.cle); }
   else if (e.key === 'Escape') {
     const item = etat.items.find((i) => i.id === c.dataset.id);
-    if (item) c.value = c.dataset.edition === 'titre' ? libelle(item) : (item.details || '');
+    if (item) c.value = c.dataset.edition === 'titre' ? (item.titre || '') : texteDe(item);
     quitterEdition(c.dataset.cle);
   }
 });
@@ -1566,7 +1573,7 @@ document.addEventListener('click', (e) => {
     // Double-clic sur une note (repliée ou ouverte) : elle s'ouvre directement en grand.
     // (Le premier clic a redessiné la liste, donc le navigateur ne voit pas de « dblclick » : on le détecte ici.)
     const maintenant = Date.now();
-    if (EN_GRAND_POSSIBLE && TYPES_NOTES.includes(item.type) && item.etat !== 'a_trier'
+    if (EN_GRAND_POSSIBLE && TYPES_NOTES.includes(item.type)
       && dernierClicNote.id === cle && maintenant - dernierClicNote.t < 450) {
       dernierClicNote.id = null;
       etat.ouverts.has(cle) ? etat.ouverts.delete(cle) : etat.ouverts.add(cle); // on annule le premier clic
