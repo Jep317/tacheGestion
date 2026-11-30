@@ -226,8 +226,12 @@ const TYPES_TACHE = ['tache', 'course'];
 const NIVEAUX_MAX = 3; // une tâche, ses sous-tâches, et leurs sous-tâches
 function trouver(id) { return etat.items.find((i) => i.id === id) || etat.horsListe.get(id); }
 function libelle(i) { return i ? (i.titre || i.texte_brut) : ''; }
-// Texte à modifier : les details, ou, pour un élément encore sans titre ni texte, ce qui a été écrit ou dicté.
-function texteDe(i) { return i.details || (i.titre ? '' : i.texte_brut || ''); }
+// Texte d'une fiche : les details, ou, s'il n'y en a pas, ce qui a été écrit ou dicté (élément sans titre, ou note
+// rangée par Claude sans texte), pour ne jamais le perdre de vue.
+function texteDe(i) {
+  if (i.details) return i.details;
+  return (!i.titre || TYPES_NOTES.includes(i.type)) && i.texte_brut && i.texte_brut !== i.titre ? i.texte_brut : '';
+}
 function estTache(i) { return TYPES_TACHE.includes(i.type); }
 /** Sous-tâches encore ouvertes, dans l'ordre fixé par Claude. */
 function sousTaches(id) { return etat.items.filter((i) => i.parent_id === id && estTache(i)); }
@@ -564,6 +568,7 @@ function fiche(i, { niveau, cocher, cleOuvert, parent, notes, brut }) {
   const note = TYPES_NOTES.includes(i.type);
   if (!etat.edition.has(cleOuvert)) {
     if (i.details) parties.push(note ? `<div class="description article">${rendreMarkdown(i.details)}</div>` : `<div class="description">${echap(i.details)}</div>`);
+    else if (note && !brut && texteDe(i)) parties.push(`<div class="description article">${rendreMarkdown(texteDe(i))}</div>`);
     else if (note && !brut) parties.push(`<button type="button" class="description vide-note" data-editer="${echap(cleOuvert)}">✏️ Écrire le texte de la note</button>`);
   } else parties.push(`<textarea class="description description-edit${note ? ' note' : ''}" rows="${note ? 3 : 1}" data-edition="details" data-id="${i.id}" data-cle="${echap(cleOuvert)}"
     aria-label="${note ? 'Texte de la note' : 'Description'}" placeholder="${note ? 'Écris le texte de ta note…' : 'Ajouter une description…'}">${echap(texteDe(i))}</textarea>`);
@@ -930,7 +935,7 @@ function carte(i, { cocher = true, niveau = 0, contexte = false, raison = '', ar
       ${editable ? `<textarea class="titre titre-edit" rows="1" data-edition="titre" data-id="${i.id}" data-cle="${echap(cleOuvert)}" maxlength="200"
         aria-label="Titre" placeholder="Titre" enterkeyhint="done">${echap(i.titre || '')}</textarea>` : `<div class="titre">${echap(libelle(i))}</div>`}
       ${raison ? `<div class="raison">${echap(raison)}</div>` : ''}
-      ${!ouvert && TYPES_NOTES.includes(i.type) && i.details ? `<div class="extrait">${echap(texteSimple(i.details).slice(0, 220))}</div>` : ''}
+      ${!ouvert && TYPES_NOTES.includes(i.type) && !brut && texteDe(i) ? `<div class="extrait">${echap(texteSimple(texteDe(i)).slice(0, 220))}</div>` : ''}
       ${ouvert ? (prog.total ? `<div class="meta">${tags[tags.findIndex((t) => t.includes('data-action="arbre"'))] || ''}</div>` : '')
         : tags.length ? `<div class="meta">${tags.join('')}</div>` : ''}
     </div>
