@@ -167,6 +167,7 @@ class MainActivity : Activity() {
 class AjoutActivity : Activity() {
     companion object {
         const val VOCAL = "vocal"
+        const val TYPE = "type" // "note" quand on ajoute depuis l'onglet Notes du widget
         private const val CODE_DICTEE = 1
         private const val CODE_MICRO = 3
     }
@@ -298,9 +299,10 @@ class AjoutActivity : Activity() {
         val texte = saisie.text.toString().trim()
         if (texte.isEmpty()) return
         bouton.isEnabled = false
-        enFond({ Supabase.ajouter(this, texte, source) }) { erreur ->
+        val type = intent.getStringExtra(TYPE)
+        enFond({ Supabase.ajouter(this, texte, source, type) }) { erreur ->
             if (erreur == null) {
-                Toast.makeText(this, "Ajouté. Claude le rangera.", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, if (type == "note") "Note ajoutée. Claude la rangera." else "Ajouté. Claude le rangera.", Toast.LENGTH_SHORT).show()
                 WidgetTaches.actualiser(this)
                 finish()
             } else {

@@ -190,13 +190,16 @@ async function charger() {
   ouvrirFenetreEcriture();
 }
 
-async function ajouter(texte, source) {
+async function ajouter(texte, source, type) {
   texte = texte.trim();
   if (!texte) return false;
-  const { data, error } = await sb.from('items').insert({ texte_brut: texte, source }).select('id').single();
+  // Depuis l'onglet Notes, c'est une note : elle reste « à trier » (Claude lui donnera titre et sujet)
+  // mais s'affiche tout de suite dans l'onglet Notes, rubrique « À trier ».
+  const ligne = type ? { texte_brut: texte, source, type } : { texte_brut: texte, source };
+  const { data, error } = await sb.from('items').insert(ligne).select('id').single();
   if (error) { toast('Ajout impossible : ' + error.message); return false; }
-  await sb.from('journal').insert({ item_id: data.id, action: 'cree', apres: { texte_brut: texte, source }, par: 'appli' });
-  toast('Ajouté. Claude le rangera.');
+  await sb.from('journal').insert({ item_id: data.id, action: 'cree', apres: ligne, par: 'appli' });
+  toast(type === 'note' ? 'Note ajoutée. Claude la rangera.' : 'Ajouté. Claude le rangera.');
   charger();
   return true;
 }
@@ -1062,11 +1065,12 @@ function afficher() {
 
   // Notes et idées
   const q = etat.recherche.toLowerCase();
-  const notes = liste
-    .filter((i) => i.etat !== 'a_trier' && TYPES_NOTES.includes(i.type))
-    .filter((i) => !q || [i.titre, i.texte_brut, i.details, i.theme, i.projet, i.groupe].some((t) => (t || '').toLowerCase().includes(q)));
+  const trouve = (i) => !q || [i.titre, i.texte_brut, i.details, i.theme, i.projet, i.groupe].some((t) => (t || '').toLowerCase().includes(q));
+  const notes = liste.filter((i) => i.etat !== 'a_trier' && TYPES_NOTES.includes(i.type)).filter(trouve);
+  // Notes pas encore rangées par Claude : visibles tout de suite, en tête, dépliées par défaut.
+  const notesATrier = liste.filter((i) => i.etat === 'a_trier' && TYPES_NOTES.includes(i.type)).filter(trouve);
   let htmlNotes;
-  if (!notes.length) htmlNotes = `<div class="vide">${q ? 'Aucune note ne correspond.' : 'Pas encore de notes.'}</div>`;
+  if (!notes.length) htmlNotes = notesATrier.length ? '' : `<div class="vide">${q ? 'Aucune note ne correspond.' : 'Pas encore de notes.'}</div>`;
   else if (etat.projet) htmlNotes = notesParGroupe(notes, etat.projet, q);
   else {
     // Tous les projets : les notes sont regroupées par projet, celles sans projet à la fin.
@@ -1089,6 +1093,13 @@ function afficher() {
           ${notesParGroupe(g.notes, cle || SANS_PROJET, q)}
         </details>`;
       }).join('');
+  }
+  if (notesATrier.length) {
+    const ouvert = q || (etat.sections['notes:a_trier'] ?? true);
+    htmlNotes = `<details class="horizon a-trier" data-section="notes:a_trier" ${ouvert ? 'open' : ''}>
+      <summary>À trier <span class="compte">${notesATrier.length}</span></summary>
+      <ul class="items">${notesATrier.map((i) => carte(i, { cocher: false })).join('')}</ul>
+    </details>` + htmlNotes;
   }
   $('#liste-notes').innerHTML = htmlNotes;
   afficherCourses();
@@ -1617,7 +1628,7 @@ document.querySelectorAll('[data-vue]').forEach((b) => b.addEventListener('click
   $('#vue-courses').hidden = etat.vue !== 'courses';
   $('#filtres').hidden = etat.vue === 'courses';
   document.body.classList.toggle('vue-courses', etat.vue === 'courses');
-  saisie.placeholder = etat.vue === 'courses' ? 'Ajouter à la liste de courses…' : 'Ajouter en vrac…';
+  saisie.placeholder = etat.vue === 'courses' ? 'Ajouter à la liste de courses…' : etat.vue === 'notes' ? 'Ajouter une note…' : 'Ajouter en vrac…';
   afficher();
   if (etat.vue === 'courses' && !BUREAU && matchMedia('(hover: hover)').matches) saisie.focus();
 }));
@@ -1771,7 +1782,7 @@ $('#form-ajout').addEventListener('submit', async (e) => {
   arreterDictee();
   const ok = etat.vue === 'courses'
     ? await ajouterArticles(saisie.value, sourceSaisie === 'vocal')
-    : await ajouter(saisie.value, sourceSaisie);
+    : await ajouter(saisie.value, sourceSaisie, etat.vue === 'notes' ? 'note' : undefined);
   if (ok) {
     saisie.value = '';
     sourceSaisie = 'app';

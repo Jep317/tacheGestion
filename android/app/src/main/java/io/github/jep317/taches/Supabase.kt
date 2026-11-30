@@ -233,13 +233,14 @@ object Supabase {
         }
     }
 
-    fun ajouter(ctx: Context, texte: String, source: String) {
+    /** Ajout en vrac (« à trier »). type = "note" depuis l'onglet Notes : visible tout de suite dans « À trier » des notes. */
+    fun ajouter(ctx: Context, texte: String, source: String, type: String? = null) {
         val j = jeton(ctx)
-        val corps = JSONObject().put("texte_brut", texte).put("source", source).toString()
-        val rep = JSONArray(requete("POST", "/rest/v1/items?select=id", corps, j, "return=representation"))
+        fun ligne() = JSONObject().put("texte_brut", texte).put("source", source).apply { if (type != null) put("type", type) }
+        val rep = JSONArray(requete("POST", "/rest/v1/items?select=id", ligne().toString(), j, "return=representation"))
         if (rep.length() == 0) throw ErreurApi(403, "Ajout refusé (compte non autorisé ?)")
         val id = rep.getJSONObject(0).getString("id")
-        journal(j, id, "cree", null, JSONObject().put("texte_brut", texte).put("source", source))
+        journal(j, id, "cree", null, ligne())
     }
 
     fun changerEtat(ctx: Context, id: String, ancienEtat: String, nouvelEtat: String, action: String? = null, par: String = "appli") {
