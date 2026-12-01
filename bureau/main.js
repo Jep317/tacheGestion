@@ -5,7 +5,7 @@
 //   Échap      : masquer le panneau
 // L'icône près de l'horloge donne les mêmes actions, plus « Toujours au premier plan »,
 // « Lancer au démarrage de Windows » et « Quitter ».
-const { app, BrowserWindow, Tray, Menu, globalShortcut, nativeImage, screen, shell, Notification } = require('electron');
+const { app, BrowserWindow, Tray, Menu, globalShortcut, nativeImage, screen, shell, Notification, clipboard } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { autoUpdater } = require('electron-updater');
@@ -67,6 +67,54 @@ function cadreValide(c) {
     c.x < z.x + z.width - 50 && c.x + c.width > z.x + 50 && c.y >= z.y - 10 && c.y < z.y + z.height - 50);
 }
 
+// ---------- clic droit ----------
+// Electron n'affiche aucun menu au clic droit : sans ce menu, les fautes sont soulignées
+// mais aucune correction n'est proposée. On construit le menu nous-mêmes, pour le panneau
+// et pour les notes ouvertes en grand : corrections d'orthographe, « Ajouter au dictionnaire »,
+// puis Couper / Copier / Coller.
+function menuClicDroit(contenu) {
+  contenu.session.setSpellCheckerLanguages(['fr']);
+  contenu.on('context-menu', (_e, p) => {
+    const elements = [];
+    if (p.misspelledWord) {
+      const suggestions = (p.dictionarySuggestions || []).slice(0, 6);
+      for (const mot of suggestions) {
+        elements.push({ label: mot, click: () => contenu.replaceMisspelling(mot) });
+      }
+      if (!suggestions.length) elements.push({ label: 'Aucune suggestion', enabled: false });
+      elements.push({ type: 'separator' });
+      elements.push({
+        label: `Ajouter « ${p.misspelledWord} » au dictionnaire`,
+        click: () => contenu.session.addWordToSpellCheckerDictionary(p.misspelledWord),
+      });
+      elements.push({ type: 'separator' });
+    }
+    const f = p.editFlags || {};
+    if (p.isEditable) {
+      elements.push(
+        { label: 'Annuler', role: 'undo', enabled: f.canUndo },
+        { label: 'Rétablir', role: 'redo', enabled: f.canRedo },
+        { type: 'separator' },
+        { label: 'Couper', role: 'cut', enabled: f.canCut },
+        { label: 'Copier', role: 'copy', enabled: f.canCopy },
+        { label: 'Coller', role: 'paste', enabled: f.canPaste },
+        { type: 'separator' },
+        { label: 'Tout sélectionner', role: 'selectAll' },
+      );
+    } else if (p.selectionText && p.selectionText.trim()) {
+      elements.push({ label: 'Copier', role: 'copy' });
+    }
+    if (p.linkURL && /^https?:/.test(p.linkURL)) {
+      if (elements.length) elements.push({ type: 'separator' });
+      elements.push({ label: 'Ouvrir le lien', click: () => shell.openExternal(p.linkURL) });
+      elements.push({ label: 'Copier le lien', click: () => clipboard.writeText(p.linkURL) });
+    }
+    while (elements.length && elements[elements.length - 1].type === 'separator') elements.pop();
+    if (!elements.length) return;
+    Menu.buildFromTemplate(elements).popup({ window: BrowserWindow.fromWebContents(contenu) || undefined });
+  });
+}
+
 // ---------- note ouverte en grand ----------
 // Une vraie fenêtre Windows (déplaçable, redimensionnable, plein écran) avec l'éditeur de la note.
 // Une seule fenêtre par note ; la taille et la place sont retenues pour la suivante.
@@ -89,6 +137,7 @@ function ouvrirNote(id) {
     webPreferences: { contextIsolation: true, sandbox: true, spellcheck: true },
   });
   fenetresNotes.set(id, f);
+  menuClicDroit(f.webContents);
   f.setMenuBarVisibility(false);
   f.loadURL(ADRESSE + '?ecrire=' + encodeURIComponent(id));
   f.once('ready-to-show', () => { if (memo.maximisee) f.maximize(); f.show(); });
@@ -139,7 +188,7 @@ function creerFenetre({ visible }) {
     webPreferences: { contextIsolation: true, sandbox: true, spellcheck: true },
   });
 
-  fenetre.webContents.session.setSpellCheckerLanguages(['fr']);
+  menuClicDroit(fenetre.webContents);
   fenetre.loadURL(ADRESSE);
 
   fenetre.webContents.on('dom-ready', () => {
