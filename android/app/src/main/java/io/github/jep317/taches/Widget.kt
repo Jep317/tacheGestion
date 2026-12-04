@@ -28,6 +28,15 @@ class WidgetTaches : AppWidgetProvider() {
     override fun onReceive(ctx: Context, intent: Intent) {
         when (intent.action) {
             ACTUALISER -> actualiser(ctx)
+            HORS_LIGNE -> {
+                val depuis = ctx.getSharedPreferences("widget", Context.MODE_PRIVATE).getString("hors_ligne", null)
+                android.widget.Toast.makeText(
+                    ctx,
+                    (depuis?.let { "Hors ligne · liste du $it" } ?: "Hors ligne") + ". Nouvel essai…",
+                    android.widget.Toast.LENGTH_SHORT,
+                ).show()
+                actualiser(ctx)
+            }
             ONGLET -> {
                 val id = intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
                 if (id != AppWidgetManager.INVALID_APPWIDGET_ID) {
@@ -50,6 +59,7 @@ class WidgetTaches : AppWidgetProvider() {
     companion object {
         const val ACTUALISER = "io.github.jep317.taches.ACTUALISER"
         const val ONGLET = "io.github.jep317.taches.ONGLET"
+        const val HORS_LIGNE = "io.github.jep317.taches.HORS_LIGNE"
         const val TACHES = "taches"
         const val NOTES = "notes"
 
@@ -107,18 +117,28 @@ class WidgetTaches : AppWidgetProvider() {
             val g = AppWidgetManager.getInstance(ctx)
             val ids = ids(ctx)
             if (ids.isEmpty()) return
-            for (id in ids) g.updateAppWidget(id, vues(ctx, id, "…"))
+            for (id in ids) g.updateAppWidget(id, vues(ctx, id))
             g.notifyAppWidgetViewDataChanged(ids, R.id.liste)
         }
 
-        /** Met à jour la petite mention d'heure dans l'en-tête. */
-        fun indiquerEtat(ctx: Context, texte: String) {
+        /**
+         * Hors ligne : null = en ligne (icône masquée), sinon l'heure de la liste gardée en mémoire ("" si aucune).
+         * Retenu pour que l'icône reste affichée quand le widget est redessiné.
+         */
+        fun indiquerHorsLigne(ctx: Context, depuis: String?) {
+            val p = ctx.getSharedPreferences("widget", Context.MODE_PRIVATE)
+            if (depuis == null) p.edit().remove("hors_ligne").commit() else p.edit().putString("hors_ligne", depuis).commit()
             val g = AppWidgetManager.getInstance(ctx)
             for (id in ids(ctx)) {
                 val v = RemoteViews(ctx.packageName, R.layout.widget)
-                v.setTextViewText(R.id.etat, texte)
+                appliquerHorsLigne(v, depuis)
                 g.partiallyUpdateAppWidget(id, v)
             }
+        }
+
+        private fun appliquerHorsLigne(v: RemoteViews, depuis: String?) {
+            v.setViewVisibility(R.id.etat, if (depuis == null) View.GONE else View.VISIBLE)
+            v.setContentDescription(R.id.etat, if (depuis.isNullOrEmpty()) "Hors ligne" else "Hors ligne, liste du $depuis")
         }
 
         private fun activite(ctx: Context, code: Int, intent: Intent, modifiable: Boolean = false): PendingIntent =
@@ -127,7 +147,7 @@ class WidgetTaches : AppWidgetProvider() {
                 PendingIntent.FLAG_UPDATE_CURRENT or (if (modifiable) PendingIntent.FLAG_MUTABLE else PendingIntent.FLAG_IMMUTABLE),
             )
 
-        fun vues(ctx: Context, id: Int, etat: String? = null): RemoteViews {
+        fun vues(ctx: Context, id: Int): RemoteViews {
             val v = RemoteViews(ctx.packageName, R.layout.widget)
 
             // Liste, fournie par ServiceListe ; l'URI distingue chaque widget posé.
@@ -185,7 +205,12 @@ class WidgetTaches : AppWidgetProvider() {
                 R.id.btn_actualiser,
                 PendingIntent.getBroadcast(ctx, 5, actu, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE),
             )
-            if (etat != null) v.setTextViewText(R.id.etat, etat)
+            val horsLigne = Intent(ctx, WidgetTaches::class.java).setAction(HORS_LIGNE)
+            v.setOnClickPendingIntent(
+                R.id.etat,
+                PendingIntent.getBroadcast(ctx, 7, horsLigne, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE),
+            )
+            appliquerHorsLigne(v, ctx.getSharedPreferences("widget", Context.MODE_PRIVATE).getString("hors_ligne", null))
             return v
         }
     }
@@ -220,22 +245,22 @@ class Fabrique(private val ctx: Context, private val widgetId: Int) : RemoteView
     override fun onDataSetChanged() {
         if (!Supabase.estConnecte(ctx)) {
             lignes = listOf(Ligne.Info("Ouvre l'appli Tâches pour te connecter."))
-            WidgetTaches.indiquerEtat(ctx, "")
+            WidgetTaches.indiquerHorsLigne(ctx, null)
             return
         }
         val heure = SimpleDateFormat("HH:mm", Locale.FRANCE)
         val items = try {
             val l = Supabase.lireListe(ctx)
-            WidgetTaches.indiquerEtat(ctx, heure.format(Date()))
+            WidgetTaches.indiquerHorsLigne(ctx, null)
             l
         } catch (e: Exception) {
             val cache = Cache.lire(ctx)
             if (!Supabase.estConnecte(ctx)) {
                 lignes = listOf(Ligne.Info("Session expirée : ouvre l'appli Tâches pour te reconnecter."))
-                WidgetTaches.indiquerEtat(ctx, "")
+                WidgetTaches.indiquerHorsLigne(ctx, null)
                 return
             }
-            WidgetTaches.indiquerEtat(ctx, if (cache != null) "hors ligne · " + heure.format(Date(Cache.date(ctx))) else "hors ligne")
+            WidgetTaches.indiquerHorsLigne(ctx, if (cache != null) heure.format(Date(Cache.date(ctx))) else "")
             if (cache == null) {
                 lignes = listOf(Ligne.Info("Liste indisponible pour l'instant. Touche ↻ pour réessayer."))
                 return
