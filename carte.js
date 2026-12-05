@@ -343,13 +343,18 @@ function dessinerNotes() {
     </section>`;
   }).join('');
 
-  // 1. Dans chaque zone : les notes en « maçonnerie » (comme Keep), sur 1 à 4 colonnes selon leur nombre.
+  // 1. Dans chaque zone : les notes reliées en graphe (dans le sens des flèches), les autres en « maçonnerie »
+  //    (comme Keep), dessous, sur 1 à 4 colonnes selon leur nombre.
+  const mentions = pairesDeLiens();
   for (const zone of monde.querySelectorAll('.zone')) {
-    const cartes = [...zone.querySelectorAll('.note-carte')];
+    const toutes = [...zone.querySelectorAll('.note-carte')];
+    for (const c of toutes) c.style.width = LARGEUR_NOTE + 'px';
+    const graphe = toutes.length > 1 ? disposerGraphes(toutes, mentions) : null;
+    const cartes = graphe ? toutes.filter((c) => !graphe.places.has(c.dataset.carteId)) : toutes;
     const n = cartes.length;
     const cols = Math.min(n, Math.max(1, Math.round(Math.sqrt(n * 1.2))));
-    const hauts = new Array(cols).fill(0);
-    for (const c of cartes) c.style.width = LARGEUR_NOTE + 'px';
+    const depart = graphe ? graphe.h + ECART_GRAPHE_Y * 1.5 : 0;
+    const hauts = new Array(Math.max(1, cols)).fill(depart);
     for (const c of cartes) {
       const k = hauts.indexOf(Math.min(...hauts));
       c.style.left = k * (LARGEUR_NOTE + ECART) + 'px';
@@ -357,9 +362,10 @@ function dessinerNotes() {
       hauts[k] += c.offsetHeight + ECART;
     }
     const conteneur = zone.querySelector('.zone-notes');
-    if (!conteneur || !n) continue;
-    conteneur.style.width = cols * LARGEUR_NOTE + (cols - 1) * ECART + 'px';
-    conteneur.style.height = Math.max(0, Math.max(...hauts) - ECART) + 'px';
+    if (!conteneur || !toutes.length) continue;
+    const largeur = Math.max(graphe ? graphe.w : 0, n ? cols * LARGEUR_NOTE + (cols - 1) * ECART : 0);
+    conteneur.style.width = largeur + 'px';
+    conteneur.style.height = Math.max(graphe ? graphe.h : 0, n ? Math.max(...hauts) - ECART : 0) + 'px';
   }
   // 2. Dans chaque région : les zones (groupes) rangées de façon compacte.
   const PAD = 22;
@@ -572,8 +578,10 @@ function dessinerLiens() {
     const a = ancreDe(l.de); const b = ancreDe(l.vers);
     if (!a || !b || a.el === b.el || a.el.contains(b.el) || b.el.contains(a.el)) continue;
     const t = typeLien(l.type_id);
-    const ca = a.cachee || !l.cote_de ? coteVers(a, centre(b)) : l.cote_de;
-    const cb = b.cachee || !l.cote_vers ? coteVers(b, centre(a)) : l.cote_vers;
+    // Dans un graphe rangé automatiquement, le lien part du côté tourné vers l'autre note.
+    const auto = a.cachee || b.cachee || (a.el.dataset.graphe && a.el.dataset.graphe === b.el.dataset.graphe);
+    const ca = auto || !l.cote_de ? coteVers(a, centre(b)) : l.cote_de;
+    const cb = auto || !l.cote_vers ? coteVers(b, centre(a)) : l.cote_vers;
     const c = courbe(pointCote(a, ca), ca, pointCote(b, cb), cb);
     const o = { cachee: a.cachee || b.cachee, ids: [l.de, l.vers], lien: l.id };
     chemins.push(trace(c, t, o));
@@ -758,38 +766,40 @@ async function creerLien(champs) {
   }
   const tmp = { id: 'tmp-' + Date.now(), libelle: null, cree_le: new Date().toISOString(), ...champs };
   etat.liensNotes.push(tmp);
-  dessinerLiens();
+  dessinerNotes();
   const { data, error } = await sb.from('liens').insert(champs).select('id, de, vers, cote_de, cote_vers, type_id, libelle, cree_le').single();
   if (error) {
     etat.liensNotes = etat.liensNotes.filter((l) => l !== tmp);
-    dessinerLiens();
+    dessinerNotes();
     toast('Lien impossible : ' + error.message);
     return null;
   }
   Object.assign(tmp, data);
-  dessinerLiens();
+  dessinerNotes();
   return tmp;
 }
 async function majLien(l, champs) {
   const avant = Object.fromEntries(Object.keys(champs).map((k) => [k, l[k] ?? null]));
   Object.assign(l, champs);
-  dessinerLiens();
+  // Un lien retourné change le graphe : on refait la disposition (un libellé ou un type, juste les traits).
+  const refaire = () => ('de' in champs ? dessinerNotes() : dessinerLiens());
+  refaire();
   const { error } = await sb.from('liens').update(champs).eq('id', l.id);
-  if (error) { Object.assign(l, avant); dessinerLiens(); toast('Modification impossible : ' + error.message); }
+  if (error) { Object.assign(l, avant); refaire(); toast('Modification impossible : ' + error.message); }
 }
 async function supprimerLien(l) {
   fermerPop();
   etat.liensNotes = etat.liensNotes.filter((k) => k !== l);
-  dessinerLiens();
+  dessinerNotes();
   const { error } = await sb.from('liens').delete().eq('id', l.id);
-  if (error) { etat.liensNotes.push(l); dessinerLiens(); toast('Suppression impossible : ' + error.message); return; }
+  if (error) { etat.liensNotes.push(l); dessinerNotes(); toast('Suppression impossible : ' + error.message); return; }
   toast('Lien supprimé.', {
     nom: 'Annuler',
     faire: async () => {
       const r = await sb.from('liens').insert({ id: l.id, de: l.de, vers: l.vers, cote_de: l.cote_de, cote_vers: l.cote_vers, type_id: l.type_id, libelle: l.libelle });
       if (r.error) { toast('Annulation impossible : ' + r.error.message); return; }
       etat.liensNotes.push(l);
-      dessinerLiens();
+      dessinerNotes();
     },
   });
 }
@@ -954,6 +964,109 @@ function formType(el, type, apres) {
     toast(type ? `Type « ${nom} » modifié.` : `Type « ${nom} » enregistré.`);
     apres(r.data);
   };
+}
+
+/** Notes reliées entre elles dans un même groupe : rangées en graphe, de gauche à droite dans le sens des flèches
+ *  (disposition « en couches » : chaque note une colonne après celles qui pointent vers elle). Les liens tirés à la main
+ *  et les mentions [[…]] comptent. Renvoie les cartes placées et la taille du graphe, ou null s'il n'y a aucun lien. */
+const ECART_GRAPHE_X = 110; // place pour le libellé du lien
+const ECART_GRAPHE_Y = 28;
+function disposerGraphes(cartes, mentions) {
+  const ids = new Set(cartes.map((c) => c.dataset.carteId));
+  const carte = new Map(cartes.map((c) => [c.dataset.carteId, c]));
+  const aretes = new Map();
+  const ajouter = (a, b) => { if (a !== b && ids.has(a) && ids.has(b) && !aretes.has(b + '|' + a)) aretes.set(a + '|' + b, [a, b]); };
+  for (const l of etat.liensNotes) ajouter(l.de, l.vers);
+  for (const p of mentions) ajouter(p.a, p.b);
+  if (!aretes.size) return null;
+  // Composantes : les notes reliées ensemble (dans l'ordre des cartes, pour un rendu stable).
+  const voisins = new Map([...ids].map((i) => [i, new Set()]));
+  const suivants = new Map([...ids].map((i) => [i, []]));
+  for (const [a, b] of aretes.values()) { voisins.get(a).add(b); voisins.get(b).add(a); suivants.get(a).push(b); }
+  const ordreCartes = cartes.map((c) => c.dataset.carteId);
+  const vu = new Set();
+  const composantes = [];
+  for (const i of ordreCartes) {
+    if (vu.has(i) || !voisins.get(i).size) continue;
+    const comp = []; const pile = [i]; vu.add(i);
+    while (pile.length) { const x = pile.pop(); comp.push(x); for (const y of voisins.get(x)) if (!vu.has(y)) { vu.add(y); pile.push(y); } }
+    comp.sort((a, b) => ordreCartes.indexOf(a) - ordreCartes.indexOf(b));
+    composantes.push(comp);
+  }
+  const places = new Set();
+  let haut = 0; let large = 0;
+  for (const comp of composantes) {
+    const dans = new Set(comp);
+    // 1. Sans boucle : on suit les flèches en profondeur et on ignore celles qui reviennent en arrière.
+    const etatDfs = new Map(); const gardees = new Map(comp.map((i) => [i, []])); const topo = [];
+    const dfs = (x) => {
+      etatDfs.set(x, 1);
+      for (const y of suivants.get(x)) {
+        if (!dans.has(y)) continue;
+        if (etatDfs.get(y) === 1) continue; // retour en arrière : boucle
+        gardees.get(x).push(y);
+        if (!etatDfs.has(y)) dfs(y);
+      }
+      etatDfs.set(x, 2); topo.push(x);
+    };
+    const entrants = new Map(comp.map((i) => [i, 0]));
+    for (const x of comp) for (const y of suivants.get(x)) if (dans.has(y)) entrants.set(y, entrants.get(y) + 1);
+    for (const x of comp) if (!entrants.get(x) && !etatDfs.has(x)) dfs(x);
+    for (const x of comp) if (!etatDfs.has(x)) dfs(x);
+    topo.reverse();
+    // 2. Colonnes : chaque note juste après la plus lointaine de celles qui pointent vers elle.
+    const rang = new Map(comp.map((i) => [i, 0]));
+    const preds = new Map(comp.map((i) => [i, []]));
+    for (const x of topo) for (const y of gardees.get(x)) { rang.set(y, Math.max(rang.get(y), rang.get(x) + 1)); preds.get(y).push(x); }
+    // Une note sans flèche entrante se met juste avant sa première suivante (pas tout à gauche).
+    for (const x of [...topo].reverse()) {
+      const s = gardees.get(x);
+      if (!preds.get(x).length && s.length) rang.set(x, Math.min(...s.map((y) => rang.get(y))) - 1);
+    }
+    const nbCols = Math.max(...rang.values()) + 1;
+    const colonnes = Array.from({ length: nbCols }, () => []);
+    for (const x of topo) colonnes[rang.get(x)].push(x);
+    // 3. Ordre dans chaque colonne : près des notes auxquelles elle est reliée (moyenne des positions, 4 passes).
+    const pos = new Map();
+    const numeroter = () => colonnes.forEach((col) => col.forEach((x, k) => pos.set(x, k)));
+    numeroter();
+    for (let passe = 0; passe < 4; passe++) {
+      const cols = passe % 2 ? [...colonnes.keys()].reverse() : [...colonnes.keys()];
+      for (const c of cols) {
+        const m = (x) => { const v = [...voisins.get(x)].filter((y) => dans.has(y) && rang.get(y) !== c); return v.length ? v.reduce((s, y) => s + pos.get(y), 0) / v.length : pos.get(x); };
+        colonnes[c].sort((a, b) => m(a) - m(b));
+        numeroter();
+      }
+    }
+    // 4. Hauteurs : on aligne chaque note sur ses voisines (aller puis retour), sans chevauchement.
+    const h = (x) => carte.get(x).offsetHeight;
+    const y = new Map();
+    const centreY = (x) => y.get(x) + h(x) / 2;
+    const ranger = (col, voulu) => {
+      let bas = -Infinity;
+      for (const x of col) { const v = Math.max(voulu(x), bas); y.set(x, v); bas = v + h(x) + ECART_GRAPHE_Y; }
+    };
+    for (const col of colonnes) { let b = 0; for (const x of col) { y.set(x, b); b += h(x) + ECART_GRAPHE_Y; } }
+    const viser = (x, c, autre) => {
+      const v = [...voisins.get(x)].filter((z) => dans.has(z) && rang.get(z) === autre);
+      return v.length ? v.reduce((s, z) => s + centreY(z), 0) / v.length - h(x) / 2 : y.get(x);
+    };
+    for (let c = 1; c < nbCols; c++) ranger(colonnes[c], (x) => viser(x, c, c - 1));
+    for (let c = nbCols - 2; c >= 0; c--) ranger(colonnes[c], (x) => viser(x, c, c + 1));
+    const y0 = Math.min(...y.values());
+    let bas = 0;
+    for (const x of comp) {
+      const el = carte.get(x);
+      el.style.left = rang.get(x) * (LARGEUR_NOTE + ECART_GRAPHE_X) + 'px';
+      el.style.top = haut + y.get(x) - y0 + 'px';
+      el.dataset.graphe = comp[0];
+      bas = Math.max(bas, y.get(x) - y0 + h(x));
+      places.add(x);
+    }
+    large = Math.max(large, nbCols * LARGEUR_NOTE + (nbCols - 1) * ECART_GRAPHE_X);
+    haut += bas + ECART_GRAPHE_Y * 1.5;
+  }
+  return { places, w: large, h: haut - ECART_GRAPHE_Y * 1.5 };
 }
 
 /** Écarte les régions qui se chevauchent : celle qu'on vient de changer ne bouge pas,
