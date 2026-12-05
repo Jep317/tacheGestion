@@ -23,7 +23,8 @@ const etat = {
   recherche: '',
   vue: null, // { x, y, s } : déplacement et zoom de la carte des notes
   positions: JSON.parse(lire('carte.positions') || '{}'),
-  replies: new Set(JSON.parse(lire('carte.replies') || '[]')), // régions ('r:…') et groupes ('z:…') réduits // régions placées à la main : cle -> { x, y }
+  replies: new Set(JSON.parse(lire('carte.replies') || '[]')),
+  ouvertsIci: new Set(), // grosses collections ouvertes pendant cette visite (sinon elles restent réduites) // régions ('r:…') et groupes ('z:…') réduits // régions placées à la main : cle -> { x, y }
 };
 let ecrivainOuvert = null; // l'éditeur ouvert (pour enregistrer avant de fermer la fenêtre)
 let glisse = null;
@@ -270,6 +271,7 @@ function dessinerNotes() {
     const groupes = [...r.groupes.values()].sort((a, b) => (!!a.cle - !!b.cle) || a.nom.localeCompare(b.nom, 'fr'));
     const total = groupes.reduce((s, g) => s + g.notes.length, 0);
     const kr = 'r:' + r.cle;
+    reduireSiGrosse(kr, total);
     const regionReduite = etat.replies.has(kr);
     let contenu;
     if (regionReduite) {
@@ -281,6 +283,7 @@ function dessinerNotes() {
     } else {
       contenu = groupes.map((g) => {
         const kz = 'z:' + r.cle + '>' + g.cle;
+        if (g.cle) reduireSiGrosse(kz, g.notes.length);
         const reduite = g.cle && etat.replies.has(kz);
         return `<div class="zone${g.cle ? '' : ' libre'}${reduite ? ' reduite' : ''}" data-zone="${echap(g.cle)}" data-n="${g.notes.length}" data-nom="${echap(g.nom)}" data-region="${echap(r.cle)}">
           ${g.nom ? `<h3>${plier(kz, g.nom)}<span class="nom">${echap(g.nom)}</span> <span class="compte">${g.notes.length}</span></h3>` : ''}
@@ -411,6 +414,9 @@ $('#btn-tout-voir').addEventListener('click', toutVoir);
 $('#btn-zoom-plus').addEventListener('click', () => zoomer(1.3));
 $('#btn-zoom-moins').addEventListener('click', () => zoomer(1 / 1.3));
 // Réduire / agrandir une région ou un groupe (mémorisé), ou toutes les régions d'un coup.
+/** Plus de 10 notes : sujet ou groupe réduit par défaut, à chaque ouverture de la carte. */
+const GROSSE = 10;
+function reduireSiGrosse(k, n) { if (n > GROSSE && !etat.ouvertsIci.has(k)) etat.replies.add(k); }
 function enregistrerReplies() { ecrire('carte.replies', JSON.stringify([...etat.replies])); }
 document.addEventListener('click', (e) => {
   const b = e.target.closest('[data-plier]');
@@ -424,6 +430,7 @@ function basculer(k, el) {
   const avant = el?.getBoundingClientRect();
   const agrandir = etat.replies.has(k);
   agrandir ? etat.replies.delete(k) : etat.replies.add(k);
+  agrandir ? etat.ouvertsIci.add(k) : etat.ouvertsIci.delete(k);
   enregistrerReplies();
   dessinerNotes();
   majBoutonToutReduire();
@@ -453,7 +460,8 @@ function majBoutonToutReduire() { $('#btn-tout-reduire').textContent = regionsRe
 $('#btn-tout-reduire').addEventListener('click', () => {
   const reduire = !regionsReduites();
   for (const r of document.querySelectorAll('#monde .region')) {
-    if (reduire) etat.replies.add('r:' + r.dataset.region); else etat.replies.delete('r:' + r.dataset.region);
+    const k = 'r:' + r.dataset.region;
+    if (reduire) { etat.replies.add(k); etat.ouvertsIci.delete(k); } else { etat.replies.delete(k); etat.ouvertsIci.add(k); }
   }
   enregistrerReplies();
   dessinerNotes();
