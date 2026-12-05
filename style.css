@@ -821,7 +821,8 @@ body.ecrivain-ouvert { overflow: hidden; }
   .ecrivain-haut .outils { order: 2; flex-basis: 100%; }
 }
 .ecrivain-grand { background: none; border: 0; color: var(--discret); font-size: 13.5px; padding: 6px 8px; border-radius: 6px; white-space: nowrap; }
-.ecrivain-grand:hover { color: var(--texte); }
+.ecrivain-grand:hover, .ecrivain-historique:hover { color: var(--texte); }
+.ecrivain-historique { background: none; border: 0; color: var(--discret); font-size: 13.5px; padding: 6px 8px; border-radius: 6px; white-space: nowrap; }
 .ecrivain-fin { flex: none; }
 body.panneau .ecrivain-haut { padding-right: 44px; }
 body.panneau3 .ecrivain-haut { padding-right: 110px; }
@@ -963,3 +964,53 @@ body.panneau3 .onglets .btn-carte:hover { color: var(--texte); background: var(-
 body.panneau3 .btn-carte .mot { display: none; }
 body.panneau3 .entete { padding-right: 144px; }
 body.panneau3.reduit .btn-carte { display: none; }
+
+/* Historique des versions d'une note (façon Notion / Evernote) : aperçu à gauche, versions à droite */
+.historique {
+  position: absolute; inset: 0; z-index: 5;
+  background: var(--fond); color: var(--texte);
+  display: flex; flex-direction: column;
+}
+.historique-haut { display: flex; align-items: center; gap: 12px; padding: 10px 16px; border-bottom: 1px solid var(--ligne); font-size: 13.5px; }
+body.panneau .historique-haut { padding-right: 44px; }
+body.panneau3 .historique-haut { padding-right: 110px; }
+.historique-nom { font-weight: 600; }
+.historique-diff { white-space: nowrap; color: var(--discret); display: inline-flex; align-items: center; gap: 6px; cursor: pointer; margin-left: auto; font-size: 12.5px; }
+.historique-fermer { background: none; border: 0; color: var(--discret); font-size: 13.5px; padding: 6px 8px; border-radius: 6px; }
+.historique-fermer:hover { color: var(--texte); }
+.historique-corps { flex: 1; display: flex; min-height: 0; }
+.historique-apercu { flex: 1; overflow-y: auto; padding: 0 30px 80px; }
+.historique-apercu > * { max-width: 640px; margin-left: auto; margin-right: auto; }
+.historique-bandeau {
+  position: sticky; top: 0; z-index: 1; background: var(--fond);
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 14px 0 10px; font-size: 13px; color: var(--discret);
+}
+.historique-restaurer { border: 1px solid var(--texte); background: var(--texte); color: var(--fond); border-radius: 999px; padding: 6px 14px; font-size: 13px; cursor: pointer; }
+.historique-restaurer:disabled { opacity: .5; cursor: default; }
+.historique-titre { font-family: var(--serif, Georgia, serif); font-size: 30px; line-height: 1.2; margin: 18px 0 20px; font-weight: 700; }
+.historique-ancien-titre { margin-top: -12px; font-size: 15px; }
+.historique-article { font-size: 17px; line-height: 1.7; }
+.historique-erreur { color: #b3261e; font-size: 13px; }
+.diff-ajout { background: color-mix(in srgb, var(--accent) 14%, transparent); border-radius: 4px; box-shadow: -8px 0 0 color-mix(in srgb, var(--accent) 14%, transparent), 8px 0 0 color-mix(in srgb, var(--accent) 14%, transparent); }
+.diff-retire { color: var(--discret); text-decoration: line-through; text-decoration-color: color-mix(in srgb, #c0392b 60%, transparent); background: color-mix(in srgb, #c0392b 7%, transparent); border-radius: 4px; box-shadow: -8px 0 0 color-mix(in srgb, #c0392b 7%, transparent), 8px 0 0 color-mix(in srgb, #c0392b 7%, transparent); }
+.diff-ajout > :first-child, .diff-retire > :first-child { margin-top: 0; }
+.diff-ajout, .diff-retire { margin: 0 0 1em; padding: 1px 0; }
+.historique-liste { flex: none; width: 280px; overflow-y: auto; margin: 0; padding: 8px; list-style: none; border-left: 1px solid var(--ligne); }
+.historique-liste button {
+  display: flex; flex-direction: column; gap: 2px; width: 100%; text-align: left;
+  background: none; border: 0; border-radius: 8px; padding: 9px 10px; color: var(--texte); cursor: pointer; font: inherit;
+}
+.historique-liste button:hover { background: var(--survol); }
+.historique-liste li.choisie button { background: var(--survol); box-shadow: inset 2px 0 0 var(--texte); }
+.historique-date { font-size: 13.5px; font-weight: 600; }
+.historique-info { font-size: 12px; color: var(--discret); }
+.historique-extrait { font-size: 12px; color: var(--discret); opacity: .8; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.historique-vide { padding: 12px 10px; font-size: 12.5px; color: var(--discret); line-height: 1.5; }
+@media (max-width: 640px) {
+  .historique-corps { flex-direction: column-reverse; }
+  .historique-liste { width: auto; max-height: 34vh; border-left: 0; border-bottom: 1px solid var(--ligne); }
+  .historique-apercu { padding: 0 18px 60px; }
+  .historique-diff { font-size: 0; } .historique-diff input { margin: 0; }
+  .historique-diff::after { content: "Changements"; font-size: 12.5px; }
+}

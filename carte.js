@@ -6,7 +6,7 @@
 // Pour retirer l'essai : supprimer carte.html, carte.js, carte.css et le bouton « Carte » d'app.js / index.html.
 import { createClient } from './vendor/supabase-js-2.45.4.js';
 import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
-import { rendreMarkdown, texteSimple, tempsDeLecture, ouvrirEcrivain, brancherImages } from './editeur.js?v=2';
+import { rendreMarkdown, texteSimple, tempsDeLecture, ouvrirEcrivain, brancherImages } from './editeur.js?v=3';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_KEY);
 brancherImages(sb);
@@ -799,6 +799,8 @@ function ouvrirNote(item) {
     libelleFin: 'Fermer',
     titre: item.titre || '',
     details: texteDe(item),
+    noteId: item.id,
+    restaure: (v) => Object.assign(item, { titre: v.titre, details: v.details }),
     fermer: () => { ecrivainOuvert = null; document.title = titreAvant; charger(); },
     enregistrer: async (v, avant) => {
       const champs = {};

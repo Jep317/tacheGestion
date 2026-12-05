@@ -217,7 +217,7 @@ let ouvert = null;
  * Ouvre l'éditeur plein écran pour une note.
  * enregistrer({ titre, details }) est appelé pendant l'écriture (après une pause) et à la fermeture.
  */
-export function ouvrirEcrivain({ titre, details, enregistrer, fermer: quandFerme, libelleFin = 'Terminé', enGrand = null }) {
+export function ouvrirEcrivain({ titre, details, enregistrer, fermer: quandFerme, libelleFin = 'Terminé', enGrand = null, noteId = null, restaure = null }) {
   if (ouvert) ouvert.fermer();
   document.execCommand('defaultParagraphSeparator', false, 'p');
   const voile = document.createElement('div');
@@ -236,6 +236,7 @@ export function ouvrirEcrivain({ titre, details, enregistrer, fermer: quandFerme
         <button type="button" data-f="italique" title="Italique (Ctrl+I)"><i>I</i></button>
       </div>
       <div class="ecrivain-actions">
+        ${noteId && client ? '<button type="button" class="ecrivain-historique" title="Versions précédentes de la note">Historique</button>' : ''}
         ${enGrand ? '<button type="button" class="ecrivain-grand" title="Ouvrir la note dans une grande fenêtre">⤢ En grand</button>' : ''}
         <button type="button" class="ecrivain-fin">${libelleFin}</button>
       </div>
@@ -537,12 +538,31 @@ export function ouvrirEcrivain({ titre, details, enregistrer, fermer: quandFerme
     document.body.classList.remove('ecrivain-ouvert');
     quandFerme?.();
   };
-  const echappe = (e) => { if (e.target.closest?.('.champ-lien')) return; if (e.key === 'Escape' || (e.key === 'Enter' && (e.ctrlKey || e.metaKey))) { e.preventDefault(); e.stopPropagation(); fermer(); } };
+  const echappe = (e) => {
+    if (e.target.closest?.('.champ-lien')) return;
+    const h = voile.querySelector('.historique');
+    if (h) { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); h.remove(); } return; }
+    if (e.key === 'Escape' || (e.key === 'Enter' && (e.ctrlKey || e.metaKey))) { e.preventDefault(); e.stopPropagation(); fermer(); } };
   document.addEventListener('keydown', echappe, true);
   voile.querySelector('.ecrivain-fin').addEventListener('click', fermer);
   // « En grand » : on enregistre et on referme ici, puis la note s'ouvre dans sa propre fenêtre.
   voile.querySelector('.ecrivain-grand')?.addEventListener('click', async () => { await fermer(); enGrand(); });
   window.addEventListener('beforeunload', () => { if (ouvert) sauver(); });
+  // Historique : on enregistre d'abord, pour que « Version actuelle » soit bien ce qui est écrit.
+  voile.querySelector('.ecrivain-historique')?.addEventListener('click', async () => {
+    if (envois.size) await Promise.allSettled([...envois]);
+    await sauver();
+    ouvrirHistorique(voile, noteId, dernier, (v) => {
+      champTitre.value = v.titre || '';
+      hauteurTitre();
+      texte.innerHTML = rendreMarkdown(v.details) || '<p><br></p>';
+      texte.querySelectorAll('.note-image').forEach(croix);
+      dernier = { titre: champTitre.value.replace(/\s+/g, ' ').trim(), details: htmlVersMarkdown(texte) };
+      compter();
+      etatSauve.textContent = 'Version restaurée';
+      restaure?.(v);
+    });
+  });
 
   ouvert = { fermer, sauver };
   // Curseur à la fin du texte (ou dans le titre s'il est vide).
@@ -554,4 +574,138 @@ export function ouvrirEcrivain({ titre, details, enregistrer, fermer: quandFerme
   }
   marquerActif();
   return ouvert;
+}
+
+// ---------- historique des versions (façon Notion / Evernote) ----------
+// Les versions sont gardées par la base (table note_versions) : au plus une toutes les 10 minutes
+// d'écriture, les 60 dernières. Restaurer passe par restaurer_version(), qui garde d'abord l'état actuel.
+
+function dateVersion(d) {
+  const j = new Date(); j.setHours(0, 0, 0, 0);
+  const jour = new Date(d); jour.setHours(0, 0, 0, 0);
+  const ecart = Math.round((j - jour) / 864e5);
+  const heure = d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+  if (ecart === 0) return `Aujourd'hui, ${heure}`;
+  if (ecart === 1) return `Hier, ${heure}`;
+  const date = d.toLocaleDateString('fr-FR', { weekday: ecart < 7 ? 'long' : undefined, day: 'numeric', month: 'long', year: d.getFullYear() !== j.getFullYear() ? 'numeric' : undefined });
+  return `${date.charAt(0).toUpperCase() + date.slice(1)}, ${heure}`;
+}
+
+/** Les blocs (paragraphes, titres, listes…) d'un texte Markdown, pour comparer deux versions. */
+function blocsMd(md) {
+  return String(md || '').replace(/\r\n?/g, '\n').split(/\n\s*\n/).map((b) => b.trim()).filter(Boolean);
+}
+
+/** Compare deux versions bloc par bloc : [{ t: 'meme'|'ajout'|'retire', md }]. */
+function comparer(avant, apres) {
+  const a = blocsMd(avant), b = blocsMd(apres);
+  const n = a.length, m = b.length;
+  const L = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1));
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) L[i][j] = a[i] === b[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+  const out = [];
+  let i = 0, j = 0;
+  while (i < n && j < m) {
+    if (a[i] === b[j]) { out.push({ t: 'meme', md: b[j] }); i++; j++; }
+    else if (L[i + 1][j] >= L[i][j + 1]) out.push({ t: 'retire', md: a[i++] });
+    else out.push({ t: 'ajout', md: b[j++] });
+  }
+  while (i < n) out.push({ t: 'retire', md: a[i++] });
+  while (j < m) out.push({ t: 'ajout', md: b[j++] });
+  return out;
+}
+
+async function ouvrirHistorique(voile, noteId, actuel, appliquer) {
+  voile.querySelector('.historique')?.remove();
+  const h = document.createElement('div');
+  h.className = 'historique';
+  h.setAttribute('role', 'dialog');
+  h.setAttribute('aria-label', 'Historique de la note');
+  h.innerHTML = `
+    <div class="historique-haut">
+      <span class="historique-nom">Historique</span>
+      <label class="historique-diff"><input type="checkbox" checked> Surligner les changements</label>
+      <button type="button" class="historique-fermer" title="Revenir à la note (Échap)">Fermer</button>
+    </div>
+    <div class="historique-corps">
+      <div class="historique-apercu"><p class="discret">Chargement…</p></div>
+      <ol class="historique-liste" aria-label="Versions"></ol>
+    </div>`;
+  voile.appendChild(h);
+  const apercu = h.querySelector('.historique-apercu');
+  const liste = h.querySelector('.historique-liste');
+  const surligner = h.querySelector('.historique-diff input');
+  h.querySelector('.historique-fermer').addEventListener('click', () => h.remove());
+
+  const { data, error } = await client.from('note_versions').select('id, titre, details, le, raison')
+    .eq('item_id', noteId).order('le', { ascending: false }).limit(60);
+  if (!h.isConnected) return;
+  if (error) { apercu.innerHTML = `<p class="discret">Historique indisponible : ${echap(error.message)}</p>`; return; }
+  // La version actuelle en tête, puis les anciennes, de la plus récente à la plus ancienne.
+  const versions = [{ id: null, titre: actuel.titre, details: actuel.details, le: null }, ...data.map((v) => ({ ...v, le: new Date(v.le) }))];
+  let choisie = 0;
+
+  const montrer = () => {
+    const v = versions[choisie];
+    const avant = versions[choisie + 1];
+    liste.querySelectorAll('li').forEach((li, k) => li.classList.toggle('choisie', k === choisie));
+    let corps;
+    if (surligner.checked && avant) {
+      corps = comparer(avant.details, v.details).map((x) => {
+        const html = rendreMarkdown(x.md);
+        return x.t === 'meme' ? html : `<div class="diff-${x.t}">${html}</div>`;
+      }).join('');
+    } else corps = rendreMarkdown(v.details);
+    const titreChange = surligner.checked && avant && (avant.titre || '') !== (v.titre || '');
+    apercu.innerHTML = `
+      <div class="historique-bandeau">
+        <span>${v.id ? echap(dateVersion(v.le)) : 'Version actuelle'}</span>
+        ${v.id ? '<button type="button" class="historique-restaurer">Restaurer cette version</button>' : ''}
+      </div>
+      <article class="article historique-article">
+        <h1 class="historique-titre${titreChange ? ' diff-ajout' : ''}">${echap(v.titre || 'Sans titre')}</h1>
+        ${titreChange && avant.titre ? `<p class="diff-retire historique-ancien-titre">${echap(avant.titre)}</p>` : ''}
+        ${corps || '<p class="discret">(note vide)</p>'}
+      </article>`;
+    apercu.scrollTop = 0;
+    apercu.querySelector('.historique-restaurer')?.addEventListener('click', async (e) => {
+      const b = e.currentTarget;
+      b.disabled = true; b.textContent = 'Restauration…';
+      const { data: r, error: err } = await client.rpc('restaurer_version', { p_version: v.id });
+      if (err) { b.disabled = false; b.textContent = 'Restaurer cette version'; alerte(apercu, 'Restauration impossible : ' + err.message); return; }
+      const ligne = Array.isArray(r) ? r[0] : r;
+      h.remove();
+      appliquer({ titre: ligne?.titre ?? v.titre, details: ligne?.details ?? v.details });
+    });
+  };
+
+  liste.innerHTML = versions.map((v, k) => {
+    const mots = nombreDeMots(v.details);
+    const avant = versions[k + 1];
+    const ecart = avant ? mots - nombreDeMots(avant.details) : 0;
+    const detail = [`${mots} mot${mots > 1 ? 's' : ''}`];
+    if (avant && ecart) detail.push(`${ecart > 0 ? '+' : '−'}${Math.abs(ecart)}`);
+    if (v.raison === 'restauration') detail.push('avant une restauration');
+    const extrait = texteSimple(v.details).slice(0, 90);
+    return `<li><button type="button" data-k="${k}">
+      <span class="historique-date">${v.id ? echap(dateVersion(v.le)) : 'Version actuelle'}</span>
+      <span class="historique-info">${echap(detail.join(' · '))}</span>
+      ${extrait ? `<span class="historique-extrait">${echap(extrait)}</span>` : ''}
+    </button></li>`;
+  }).join('');
+  if (versions.length === 1) liste.insertAdjacentHTML('beforeend', '<li class="historique-vide">Pas encore d\'ancienne version. Une version est gardée à chaque session d\'écriture (au plus une toutes les 10 minutes) ; les 60 dernières sont conservées.</li>');
+  liste.addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-k]');
+    if (!b) return;
+    choisie = Number(b.dataset.k);
+    montrer();
+  });
+  surligner.addEventListener('change', montrer);
+  montrer();
+}
+
+function alerte(ou, texte) {
+  const p = document.createElement('p');
+  p.className = 'historique-erreur';
+  p.textContent = texte;
+  ou.prepend(p);
 }

@@ -2,7 +2,7 @@
 // l'appli ne fait qu'ajouter des éléments « à trier » et cocher ce qui est fait.
 import { createClient } from './vendor/supabase-js-2.45.4.js';
 import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
-import { rendreMarkdown, texteSimple, tempsDeLecture, ouvrirEcrivain, brancherImages } from './editeur.js?v=2';
+import { rendreMarkdown, texteSimple, tempsDeLecture, ouvrirEcrivain, brancherImages } from './editeur.js?v=3';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_KEY);
 brancherImages(sb);
@@ -1230,6 +1230,8 @@ function ecrireNote(item, { fenetre = false } = {}) {
     fermer: () => { if (fenetre) window.close(); else document.title = titreAvant; },
     titre: item.titre || '',
     details: texteDe(item),
+    noteId: item.type === 'note' ? item.id : null,
+    restaure: (v) => { Object.assign(item, { titre: v.titre, details: v.details }); if (fenetre && v.titre) document.title = v.titre; },
     enregistrer: async (v, avant) => {
       const champs = {};
       if (v.titre && v.titre !== avant.titre) champs.titre = v.titre;
