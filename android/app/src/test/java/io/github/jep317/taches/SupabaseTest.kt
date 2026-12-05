@@ -1,0 +1,52 @@
+package io.github.jep317.taches
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** Lecture de la liste gardée en cache (Supabase.analyser) : champs vides, compteurs, séquences. */
+class SupabaseTest {
+    @Test
+    fun analyseUneListe() {
+        val json = """[
+          {"id":"1","texte_brut":"acheter du pain","titre":null,"details":"","type":"tache","categorie":{"nom":"Maison"},
+           "horizon":"maintenant","etat":"a_faire","projet":"  ","echeance":"2026-12-07","echeance_heure":"09:00:00",
+           "recurrence":{"freq":"semaine"},"_parent":"Courses","_sous_faites":1,"_sous_total":3,"_check_cochees":2,"_check_total":4,
+           "priorite_jour":"2026-12-05","priorite_rang":2},
+          {"id":"2","texte_brut":"brut","titre":"Titre propre","type":"note","etat":"a_trier","recurrence":null,
+           "sequence_id":"s1","sequence_rang":4,"sequence_jour":"2026-12-05","_seq_nom":"Rangement","_seq_faites":3,"_seq_total":10,"_seq_auj":1}
+        ]"""
+        val l = Supabase.analyser(json)
+        assertEquals(2, l.size)
+        val a = l[0]
+        assertEquals("acheter du pain", a.libelle)          // sans titre : le texte brut
+        assertNull(a.details)                                // chaîne vide -> null
+        assertNull(a.projet)                                 // espaces -> null
+        assertEquals("Maison", a.categorie)
+        assertTrue(a.recurrent)
+        assertEquals("Courses", a.parent)
+        assertEquals(3, a.sousTotal); assertEquals(1, a.sousFaites)
+        assertEquals(4, a.checkTotal); assertEquals(2, a.checkCochees)
+        assertEquals("2026-12-05", a.prioriteJour); assertEquals(2, a.prioriteRang)
+        val b = l[1]
+        assertEquals("Titre propre", b.libelle)
+        assertFalse(b.recurrent)                             // recurrence null
+        assertNull(b.categorie); assertNull(b.horizon)
+        assertEquals("s1", b.sequenceId); assertEquals(4, b.sequenceRang); assertEquals("Rangement", b.sequenceNom)
+        assertEquals(10, b.seqTotal); assertEquals(1, b.seqFaitesAujourdhui)
+    }
+
+    @Test
+    fun valeursParDefaut() {
+        val i = Supabase.analyser("""[{"id":"x"}]""").single()
+        assertEquals("tache", i.type)
+        assertEquals("a_trier", i.etat)
+        assertEquals(0, i.sousTotal)
+        assertEquals("", i.libelle)
+    }
+
+    @Test
+    fun listeVide() = assertEquals(0, Supabase.analyser("[]").size)
+}

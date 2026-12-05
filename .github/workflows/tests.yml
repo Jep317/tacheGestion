@@ -1,0 +1,41 @@
+# Tests automatiques, à chaque demande de fusion et sur main.
+# - Logique et rendu des notes (JavaScript, sans navigateur) : node --test
+# - Parcours de l'appli web dans un vrai navigateur (Supabase simulé, aucune donnée réelle touchée)
+# Les tests Kotlin du widget tournent dans « Appli Android » ; les tests de la base sont dans tests/sql (voir tests/LISEZ-MOI.md).
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  unitaires:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Tests unitaires
+        run: node --test tests/*.test.mjs
+        env:
+          TZ: Europe/Paris
+
+  fonctionnels:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Installer Playwright et Chromium
+        working-directory: tests
+        run: npm install --no-audit --no-fund && npx playwright install --with-deps chromium
+      - name: Tests fonctionnels
+        working-directory: tests
+        run: node --test fonctionnel/*.test.mjs

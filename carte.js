@@ -6,7 +6,8 @@
 // Pour retirer l'essai : supprimer carte.html, carte.js, carte.css et le bouton « Carte » d'app.js / index.html.
 import { createClient } from './vendor/supabase-js-2.45.4.js';
 import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
-import { rendreMarkdown, texteSimple, tempsDeLecture, ouvrirEcrivain, brancherImages, brancherLiens, renommerLiens, creerNoteLiee, fermerEcrivain, cleTitre, liensDe } from './editeur.js?v=4';
+import { echap, aujourdhui, dateDe, ajouterJours, joursJusqua, empiler, planSequence, colonneDeDate } from './logique.js?v=1';
+import { texteSimple, tempsDeLecture, ouvrirEcrivain, brancherImages, brancherLiens, renommerLiens, creerNoteLiee, fermerEcrivain, cleTitre, liensDe } from './editeur.js?v=4';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_KEY);
 brancherImages(sb);
@@ -54,14 +55,6 @@ function lire(cle) { try { return localStorage.getItem('taches.' + cle); } catch
 function ecrire(cle, v) { try { localStorage.setItem('taches.' + cle, v); } catch { /* navigation privée */ } }
 // Zoom de la frise des tâches (mémorisé).
 let zoomFrise = Math.min(1.6, Math.max(0.35, Number(lire('carte.zoomFrise')) || 1));
-function echap(t) {
-  return String(t ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-}
-function aujourdhui() { return new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Paris' }).format(new Date()); }
-function dateDe(iso) { return new Date(iso + 'T12:00:00'); }
-function isoJour(d) { return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }
-function ajouterJours(iso, n) { const d = dateDe(iso); d.setDate(d.getDate() + n); return isoJour(d); }
-function joursJusqua(iso) { return Math.round((dateDe(iso) - dateDe(aujourdhui())) / 86400e3); }
 function dateCourte(iso) { return dateDe(iso).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' }); }
 function dateJour(iso) { return dateDe(iso).toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short' }); }
 function cle(nom) { return (nom || '').trim().toLowerCase(); }
@@ -215,48 +208,6 @@ function appliquerRecherche() {
 const LARGEUR_NOTE = 236;
 const ECART = 14;
 
-/** Rangement « en ligne d'horizon » : chaque rectangle va le plus haut possible, de gauche à droite.
- *  Donne un ensemble compact, comme des pays sur une carte, au lieu de colonnes. */
-function empiler(rects, largeurMax, ecart) {
-  const W = Math.max(largeurMax, ...rects.map((r) => r.w)) + ecart;
-  let ciel = [{ x: 0, w: W, y: 0 }];
-  for (const r of rects) {
-    const w = r.w + ecart;
-    const h = r.h + ecart;
-    let mieux = null;
-    for (let i = 0; i < ciel.length; i++) {
-      const x = ciel[i].x;
-      if (x + w > W) break;
-      let y = 0;
-      let reste = w;
-      for (let j = i; reste > 0 && j < ciel.length; j++) { y = Math.max(y, ciel[j].y); reste -= ciel[j].w; }
-      if (reste > 0) continue;
-      if (!mieux || y < mieux.y - 0.5 || (Math.abs(y - mieux.y) <= 0.5 && x < mieux.x)) mieux = { x, y };
-    }
-    if (!mieux) mieux = { x: 0, y: Math.max(...ciel.map((s) => s.y)) };
-    r.x = mieux.x;
-    r.y = mieux.y;
-    const fin = mieux.x + w;
-    const nouveau = [];
-    for (const s of ciel) {
-      const sf = s.x + s.w;
-      if (sf <= mieux.x || s.x >= fin) { nouveau.push(s); continue; }
-      if (s.x < mieux.x) nouveau.push({ x: s.x, w: mieux.x - s.x, y: s.y });
-      if (sf > fin) nouveau.push({ x: fin, w: sf - fin, y: s.y });
-    }
-    nouveau.push({ x: mieux.x, w, y: mieux.y + h });
-    nouveau.sort((a, b) => a.x - b.x);
-    ciel = nouveau.reduce((acc, s) => {
-      const d = acc[acc.length - 1];
-      if (d && Math.abs(d.y - s.y) < 0.5 && Math.abs(d.x + d.w - s.x) < 0.5) d.w += s.w; else acc.push({ ...s });
-      return acc;
-    }, []);
-  }
-  return {
-    w: Math.max(0, ...rects.map((r) => r.x + r.w)),
-    h: Math.max(0, ...rects.map((r) => r.y + r.h)),
-  };
-}
 
 /** Les régions : « À trier » d'abord, puis un sujet par région, « Sans sujet » à la fin. */
 function regionsDeNotes() {
@@ -1940,43 +1891,20 @@ etat.planSeq = new Map();
 etat.seqOuverte = null; // null = liste des séquences ; sinon l'id de la séquence réglée
 
 function sequence(id) { return etat.sequences.find((s) => s.id === id); }
-function jourIso(iso) { const d = dateDe(iso).getDay(); return d === 0 ? 7 : d; }
 function joursCourts(jours) {
   const j = [...(jours || [])].sort();
   if (j.length === 7) return 'tous les jours';
   if (j.join() === '1,2,3,4,5') return 'lun → ven';
   return j.map((n) => JOURS_LONGS[n - 1]).join(' ') || 'aucun jour';
 }
-function colonneDeDate(d) {
-  if (!d) return 'un_jour';
-  const j = joursJusqua(d);
-  return j <= 0 ? 'auj' : j <= 7 ? 'semaine' : j <= 31 ? 'mois' : 'plus_tard';
-}
 function tachesDeSequence(id) {
   return etat.items.filter((i) => i.sequence_id === id && TYPES_TACHE.includes(i.type) && i.etat !== 'a_trier')
     .sort((a, b) => (!!b.sequence_jour - !!a.sequence_jour) || (a.sequence_rang ?? 1e9) - (b.sequence_rang ?? 1e9));
 }
 
-/** Date prévue de chaque tâche : celles du jour aujourd'hui, puis N par jour travaillé à partir de demain. */
-function planSequence(s) {
-  const plan = new Map();
-  const auj = aujourdhui();
-  const taches = tachesDeSequence(s.id);
-  const reste = [];
-  for (const t of taches) { if (t.sequence_jour) plan.set(t.id, auj); else reste.push(t); }
-  if (s.en_pause || !s.jours?.length) { for (const t of reste) plan.set(t.id, null); return plan; }
-  let d = auj;
-  let k = 0;
-  while (k < reste.length) {
-    d = ajouterJours(d, 1);
-    if (!s.jours.includes(jourIso(d))) continue;
-    for (let n = 0; n < s.par_jour && k < reste.length; n++) plan.set(reste[k++].id, d);
-  }
-  return plan;
-}
 function calculerPlans() {
   etat.planSeq = new Map();
-  for (const s of etat.sequences) for (const [id, d] of planSequence(s)) etat.planSeq.set(id, d);
+  for (const s of etat.sequences) for (const [id, d] of planSequence(s, tachesDeSequence(s.id))) etat.planSeq.set(id, d);
 }
 
 /** Range une tâche dans une séquence, à la place qui correspond à la colonne visée (et retire / ajoute « du jour »). */

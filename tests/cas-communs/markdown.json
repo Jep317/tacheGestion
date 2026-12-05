@@ -1,0 +1,45 @@
+{
+  "description": "Cas partagés par les tests JS (tests/editeur.test.mjs) et Kotlin (ArticleTest) : l'aperçu d'une note doit être le même sur le PC et le widget.",
+  "cas": [
+    {
+      "md": "## Titre\nUn **gras** et *italique* et _souligné_ et ~~barré~~.",
+      "texteSimple": "Titre Un gras et italique et souligné et barré.",
+      "tempsDeLecture": 1
+    },
+    {
+      "md": "- un\n- deux\n1. trois\n> citation",
+      "texteSimple": "un deux trois citation",
+      "tempsDeLecture": 1
+    },
+    {
+      "md": "Voir [[Impro|la note impro]] et [[Courses]].",
+      "texteSimple": "Voir la note impro et Courses.",
+      "tempsDeLecture": 1
+    },
+    {
+      "md": "Lien [site](https://exemple.fr) ici.",
+      "texteSimple": "Lien site ici.",
+      "tempsDeLecture": 1
+    },
+    {
+      "md": "![image](images/2026-12/abc.webp)\nTexte après image",
+      "texteSimple": "Texte après image",
+      "tempsDeLecture": 1
+    },
+    {
+      "md": "---\nfin",
+      "texteSimple": "fin",
+      "tempsDeLecture": 1
+    },
+    {
+      "md": "mot_avec_tiret_bas et 2*3*4",
+      "texteSimple": "mot_avec_tiret_bas et 2*3*4",
+      "tempsDeLecture": 1
+    },
+    {
+      "md": "",
+      "texteSimple": "",
+      "tempsDeLecture": 1
+    }
+  ]
+}

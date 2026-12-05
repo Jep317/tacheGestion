@@ -48,3 +48,10 @@ android {
         checkReleaseBuilds = false
     }
 }
+
+// Tests unitaires (gradle testReleaseUnitTest) : seulement pour les tests, rien n'est ajouté à l'appli.
+// org.json réel : sur l'ordinateur, celui d'Android n'est qu'une coquille vide.
+dependencies {
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
+}
