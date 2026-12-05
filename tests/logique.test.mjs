@@ -177,3 +177,16 @@ test('echoInutile : une tâche faite n\'est jamais un écho à ignorer', async (
   assert.equal(echoInutile(local, { id: 'a', etat: 'fait', titre: 'T' }), false);
   assert.equal(echoInutile({ id: 'a', etat: 'a_faire' }, { id: 'a', etat: 'a_faire' }), true);
 });
+
+test('rappelsAProgrammer : prochaines 24 h, éléments ouverts, jamais deux fois', async () => {
+  const { rappelsAProgrammer } = await import('../logique.js');
+  const t0 = Date.parse('2026-12-06T08:00:00Z');
+  const items = [{ id: 'a' }];
+  const r = (id, item_id, h) => ({ id, item_id, quand: new Date(t0 + h * 3600e3).toISOString() });
+  const res = rappelsAProgrammer(items, [r(1, 'a', 2), r(2, 'b', 2), r(3, null, 1), r(4, 'a', 30), r(5, 'a', -2), r(6, 'a', -0.5), r(7, 'a', 3)],
+    { ['7|' + new Date(t0 + 3 * 3600e3).toISOString()]: 1 }, t0);
+  assert.deepEqual(res.map((x) => x.r.id), [1, 3, 6]);
+  assert.equal(res[0].delai, 2 * 3600e3);
+  assert.equal(res[2].delai, 0); // passé depuis 30 min : tout de suite
+  assert.equal(res[1].item, null);
+});

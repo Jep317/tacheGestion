@@ -196,3 +196,23 @@ export function memeContenu(local, nouveau, ignores = ['modifie_le', 'trie_le'])
 export function echoInutile(local, nouveau) {
   return ['a_trier', 'a_faire', 'en_cours'].includes(nouveau?.etat) && memeContenu(local, nouveau);
 }
+
+// ---------- rappels ----------
+/**
+ * Rappels à programmer : ceux des prochaines 24 h (ou passés depuis moins d'une heure), pas encore montrés
+ * (« vus » : clé -> date), et dont l'élément est encore ouvert. Renvoie [{ r, item, cle, delai (ms, ≥ 0) }].
+ */
+export function rappelsAProgrammer(items, rappels, vus, maintenant) {
+  const ouverts = new Map(items.map((i) => [i.id, i]));
+  const res = [];
+  for (const r of rappels || []) {
+    const cle = r.id + '|' + r.quand;
+    if (vus[cle]) continue;
+    const item = r.item_id ? ouverts.get(r.item_id) : null;
+    if (r.item_id && !item) continue; // élément fait ou supprimé
+    const delai = new Date(r.quand) - maintenant;
+    if (delai < -3600e3 || delai > 24 * 3600e3) continue;
+    res.push({ r, item, cle, delai: Math.max(0, delai) });
+  }
+  return res;
+}

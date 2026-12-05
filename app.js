@@ -1,11 +1,11 @@
 // Appli Tâches : affichage et capture rapide. C'est Claude qui trie, ordonne et met à jour la liste ;
 // l'appli ne fait qu'ajouter des éléments « à trier » et cocher ce qui est fait.
-import { createClient } from './vendor/supabase-js-2.45.4.js';
-import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
+import { sb, $, lire, ecrire, toast } from './commun.js?v=1';
+import { SUPABASE_URL } from './config.js';
+import { brancherNotifications, planifierRappels, demanderPermission } from './notifications.js?v=1';
 import { echap, aujourdhui, isoJour, dateDe, jourSemaine, ajouterJours, heureCourte, minutesDe, UNITES, texteRecurrence, premiereDate, respecte, RANGS_HORIZON, horizonSelonEcheance, calculerDeplacement, echoInutile } from './logique.js?v=2';
 import { rendreMarkdown, texteSimple, tempsDeLecture, ouvrirEcrivain, brancherImages, brancherLiens, retroliens, renommerLiens, creerNoteLiee, fermerEcrivain, cleTitre, liensDe } from './editeur.js?v=4';
 
-const sb = createClient(SUPABASE_URL, SUPABASE_KEY);
 brancherImages(sb);
 // Liens entre notes [[Titre]] : un clic ouvre la note (ou la crée si elle n'existe pas encore).
 brancherLiens({
@@ -22,7 +22,6 @@ brancherLiens({
     allerANote(note.id);
   },
 });
-const $ = (s) => document.querySelector(s);
 
 const HORIZONS = [
   { cle: 'maintenant', nom: 'Maintenant', ouvert: true },
@@ -64,24 +63,8 @@ const etat = {
 };
 
 // ---------- utilitaires ----------
-function lire(cle) { try { return localStorage.getItem('taches.' + cle); } catch { return null; } }
-function ecrire(cle, v) { try { localStorage.setItem('taches.' + cle, v); } catch { /* navigation privée */ } }
 function dateCourte(d) {
   return new Date(d + 'T12:00:00').toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' });
-}
-let minuteurToast;
-function toast(texte, action) {
-  const el = $('#toast');
-  el.innerHTML = `<span>${echap(texte)}</span>`;
-  if (action) {
-    const b = document.createElement('button');
-    b.textContent = action.nom;
-    b.onclick = () => { el.hidden = true; action.faire(); };
-    el.append(b);
-  }
-  el.hidden = false;
-  clearTimeout(minuteurToast);
-  minuteurToast = setTimeout(() => (el.hidden = true), action ? 6000 : 3000);
 }
 
 // ---------- connexion ----------
@@ -1779,54 +1762,17 @@ document.addEventListener('click', (e) => {
 
 // ---------- notifications sur l'ordinateur (panneau Windows ou navigateur ouvert) ----------
 // Sur le téléphone, c'est l'appli Android qui notifie : la page web ne le fait pas, pour éviter les doublons.
-const NOTIF_ICI = 'Notification' in window && !/Android|iPhone|iPad/i.test(navigator.userAgent);
-let minuteursNotif = [];
-
-function demanderPermissionNotif() {
-  if (NOTIF_ICI && Notification.permission === 'default') Notification.requestPermission().then(planifierNotifications);
-}
-
-function dejaMontres() { try { return JSON.parse(lire('notifies') || '{}'); } catch { return {}; } }
-
-function planifierNotifications() {
-  minuteursNotif.forEach(clearTimeout);
-  minuteursNotif = [];
-  if (!NOTIF_ICI || Notification.permission !== 'granted') return;
-  const vus = dejaMontres();
-  const ouverts = new Map(etat.items.map((i) => [i.id, i]));
-  for (const r of etat.rappels) {
-    const cle = r.id + '|' + r.quand;
-    if (vus[cle]) continue;
-    const item = r.item_id ? ouverts.get(r.item_id) : null;
-    if (r.item_id && !item) continue; // élément fait ou supprimé
-    const delai = new Date(r.quand) - Date.now();
-    if (delai < -3600e3 || delai > 24 * 3600e3) continue;
-    minuteursNotif.push(setTimeout(() => montrerNotif(r, item, cle), Math.max(0, delai)));
-  }
-}
-
-function montrerNotif(r, item, cle) {
-  const vus = dejaMontres();
-  if (vus[cle]) return;
-  // on garde la trace une semaine, pour ne jamais montrer deux fois le même rappel sur cet appareil
-  const limite = Date.now() - 7 * 86400e3;
-  for (const k of Object.keys(vus)) if (vus[k] < limite) delete vus[k];
-  vus[cle] = Date.now();
-  ecrire('notifies', JSON.stringify(vus));
-  const titre = r.titre || (item ? item.titre || item.texte_brut : 'Rappel');
-  let corps = r.texte || '';
-  if (!corps && item?.echeance) corps = 'Échéance : ' + tagEcheance(item).replace(/<[^>]+>/g, '');
-  try {
-    const n = new Notification(titre, { body: corps, tag: cle, icon: 'icons/icon-192.png', requireInteraction: true });
-    n.onclick = () => {
-      window.focus();
-      if (item) allerA(item.id);
-      else if (/^revue/i.test(titre) && etat.propositions?.length) ouvrirRevue();
-      else if (/^question/i.test(titre)) { document.querySelector('[data-vue="liste"]')?.click(); window.scrollTo(0, 0); }
-      n.close();
-    };
-  } catch { /* notifications refusées par le système */ }
-}
+// Le calcul (quels rappels, quand, jamais deux fois) est dans notifications.js ; ici, quoi ouvrir au clic.
+brancherNotifications({
+  corps: (item) => (item?.echeance ? 'Échéance : ' + tagEcheance(item).replace(/<[^>]+>/g, '') : ''),
+  ouvrir: (item, titre) => {
+    if (item) allerA(item.id);
+    else if (/^revue/i.test(titre) && etat.propositions?.length) ouvrirRevue();
+    else if (/^question/i.test(titre)) { document.querySelector('[data-vue="liste"]')?.click(); window.scrollTo(0, 0); }
+  },
+});
+function planifierNotifications() { planifierRappels(etat.items, etat.rappels); }
+function demanderPermissionNotif() { demanderPermission(planifierNotifications); }
 
 // Le PC peut se mettre en veille : on reprogramme régulièrement, et au retour sur la page.
 setInterval(() => { if (abonnement) charger(); }, 10 * 60 * 1000);
