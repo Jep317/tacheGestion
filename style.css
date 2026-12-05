@@ -924,3 +924,15 @@ input, textarea, select { border-color: var(--ligne); border-radius: var(--rayon
 /* Bouton « Carte » (essai) : ouvre carte.html en grand */
 .onglets .btn-carte { margin-left: auto; padding: 10px 0 11px; font-size: 13.5px; color: var(--discret); white-space: nowrap; }
 .onglets .btn-carte:hover { color: var(--texte); }
+/* Panneau Windows : le bouton reste à gauche des boutons du panneau (cadenas, réduire, masquer) */
+body.panneau .onglets .btn-carte { margin-right: 24px; }
+body.panneau:has(.btn-verrou) .onglets .btn-carte { margin-right: 56px; }
+/* Panneau 3 et plus : une icône ronde rangée avec les autres boutons du panneau, sans prendre de place aux onglets */
+body.panneau3 .onglets .btn-carte {
+  position: fixed; top: 8px; right: 108px; z-index: 50; margin: 0 !important; width: 28px; height: 28px; padding: 0;
+  border-radius: 50%; font-size: 14px; line-height: 1; color: var(--pale); -webkit-app-region: no-drag; app-region: no-drag;
+}
+body.panneau3 .onglets .btn-carte:hover { color: var(--texte); background: var(--survol); }
+body.panneau3 .btn-carte .mot { display: none; }
+body.panneau3 .entete { padding-right: 144px; }
+body.panneau3.reduit .btn-carte { display: none; }

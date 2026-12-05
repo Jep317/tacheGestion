@@ -22,7 +22,8 @@ const etat = {
   checklist: new Map(),
   recherche: '',
   vue: null, // { x, y, s } : déplacement et zoom de la carte des notes
-  positions: JSON.parse(lire('carte.positions') || '{}'), // régions placées à la main : cle -> { x, y }
+  positions: JSON.parse(lire('carte.positions') || '{}'),
+  replies: new Set(JSON.parse(lire('carte.replies') || '[]')), // régions ('r:…') et groupes ('z:…') réduits // régions placées à la main : cle -> { x, y }
 };
 let ecrivainOuvert = null; // l'éditeur ouvert (pour enregistrer avant de fermer la fenêtre)
 let glisse = null;
@@ -260,18 +261,41 @@ function dessinerNotes() {
   const monde = $('#monde');
   const regions = regionsDeNotes();
   if (!regions.length) { monde.innerHTML = '<div class="carte-vide">Pas encore de notes.</div>'; return; }
-  monde.innerHTML = regions.map((r) => `
-    <section class="region${r.special ? ' ' + r.special : ''}" data-region="${echap(r.cle)}"
+  const plier = (k, nom) => `<button type="button" class="plier" data-plier="${echap(k)}" aria-expanded="${!etat.replies.has(k)}"
+    title="${etat.replies.has(k) ? 'Agrandir' : 'Réduire'} « ${echap(nom)} »">${etat.replies.has(k) ? '▸' : '▾'}</button>`;
+  // Réduit : juste quelques titres, pour garder une carte d'ensemble lisible.
+  const titres = (notes, n) => `<ul class="titres">${notes.slice(0, n).map((x) => `<li>${echap(libelle(x) || '…')}</li>`).join('')}
+    ${notes.length > n ? `<li class="plus">+ ${notes.length - n}</li>` : ''}</ul>`;
+  monde.innerHTML = regions.map((r) => {
+    const groupes = [...r.groupes.values()].sort((a, b) => (!!a.cle - !!b.cle) || a.nom.localeCompare(b.nom, 'fr'));
+    const total = groupes.reduce((s, g) => s + g.notes.length, 0);
+    const kr = 'r:' + r.cle;
+    const regionReduite = etat.replies.has(kr);
+    let contenu;
+    if (regionReduite) {
+      // Région réduite : ses groupes avec leur nombre de notes, puis quelques titres.
+      contenu = `<div class="zone resume" data-zone="" data-region="${echap(r.cle)}">
+        ${groupes.some((g) => g.cle) ? `<div class="groupes-resume">${groupes.filter((g) => g.cle).map((g) => `<span>${echap(g.nom)} <b>${g.notes.length}</b></span>`).join('')}</div>` : ''}
+        ${titres(groupes.flatMap((g) => g.notes), 4)}
+      </div>`;
+    } else {
+      contenu = groupes.map((g) => {
+        const kz = 'z:' + r.cle + '>' + g.cle;
+        const reduite = g.cle && etat.replies.has(kz);
+        return `<div class="zone${g.cle ? '' : ' libre'}${reduite ? ' reduite' : ''}" data-zone="${echap(g.cle)}" data-nom="${echap(g.nom)}" data-region="${echap(r.cle)}">
+          ${g.nom ? `<h3>${plier(kz, g.nom)}<span class="nom">${echap(g.nom)}</span> <span class="compte">${g.notes.length}</span></h3>` : ''}
+          ${reduite ? titres(g.notes, 4) : `<div class="zone-notes">${g.notes.map(htmlNote).join('')}</div>`}
+        </div>`;
+      }).join('');
+    }
+    return `<section class="region${r.special ? ' ' + r.special : ''}${regionReduite ? ' reduite' : ''}" data-region="${echap(r.cle)}" data-nom="${echap(r.nom)}"
       style="--teinte: var(${r.couleur >= 0 ? '--c' + r.couleur : '--discret'})">
       <header class="region-nom" title="Glisser pour déplacer · clic pour zoomer">
-        <h2>${echap(r.nom)}</h2><span class="compte">${[...r.groupes.values()].reduce((s, g) => s + g.notes.length, 0)}</span>
+        ${plier(kr, r.nom)}<h2>${echap(r.nom)}</h2><span class="compte">${total}</span>
       </header>
-      ${[...r.groupes.values()].sort((a, b) => (!!a.cle - !!b.cle) || a.nom.localeCompare(b.nom, 'fr')).map((g) => `
-        <div class="zone${g.cle ? '' : ' libre'}" data-zone="${echap(g.cle)}" data-region="${echap(r.cle)}">
-          ${g.nom ? `<h3>${echap(g.nom)} <span class="compte">${g.notes.length}</span></h3>` : ''}
-          <div class="zone-notes">${g.notes.map(htmlNote).join('')}</div>
-        </div>`).join('')}
-    </section>`).join('');
+      ${contenu}
+    </section>`;
+  }).join('');
 
   // 1. Dans chaque zone : les notes en « maçonnerie » (comme Keep), sur 1 à 4 colonnes selon leur nombre.
   for (const zone of monde.querySelectorAll('.zone')) {
@@ -287,6 +311,7 @@ function dessinerNotes() {
       hauts[k] += c.offsetHeight + ECART;
     }
     const conteneur = zone.querySelector('.zone-notes');
+    if (!conteneur || !n) continue;
     conteneur.style.width = cols * LARGEUR_NOTE + (cols - 1) * ECART + 'px';
     conteneur.style.height = Math.max(0, Math.max(...hauts) - ECART) + 'px';
   }
@@ -321,6 +346,7 @@ function dessinerNotes() {
     r.el.style.top = (p ? p.y : r.y) + 'px';
   }
   appliquerRecherche();
+  majBoutonToutReduire();
   if (!etat.vue) toutVoir(); else appliquerVue();
 }
 
@@ -375,6 +401,30 @@ $('#vue-carte-notes').addEventListener('wheel', (e) => {
 $('#btn-tout-voir').addEventListener('click', toutVoir);
 $('#btn-zoom-plus').addEventListener('click', () => zoomer(1.3));
 $('#btn-zoom-moins').addEventListener('click', () => zoomer(1 / 1.3));
+// Réduire / agrandir une région ou un groupe (mémorisé), ou toutes les régions d'un coup.
+function enregistrerReplies() { ecrire('carte.replies', JSON.stringify([...etat.replies])); }
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-plier]');
+  if (!b) return;
+  e.stopPropagation();
+  const k = b.dataset.plier;
+  etat.replies.has(k) ? etat.replies.delete(k) : etat.replies.add(k);
+  enregistrerReplies();
+  dessinerNotes();
+  majBoutonToutReduire();
+});
+function regionsReduites() { return [...document.querySelectorAll('#monde .region')].every((r) => etat.replies.has('r:' + r.dataset.region)); }
+function majBoutonToutReduire() { $('#btn-tout-reduire').textContent = regionsReduites() ? 'Tout agrandir' : 'Tout réduire'; }
+$('#btn-tout-reduire').addEventListener('click', () => {
+  const reduire = !regionsReduites();
+  for (const r of document.querySelectorAll('#monde .region')) {
+    if (reduire) etat.replies.add('r:' + r.dataset.region); else etat.replies.delete('r:' + r.dataset.region);
+  }
+  enregistrerReplies();
+  dessinerNotes();
+  toutVoir();
+  majBoutonToutReduire();
+});
 $('#btn-reorganiser').addEventListener('click', () => {
   etat.positions = {};
   ecrire('carte.positions', '{}');
@@ -520,9 +570,9 @@ function zoomerSurRegion(el) {
 function rangerNote(item, cible) {
   const regionCle = cible.dataset.region;
   const regionEl = cible.closest('.region') || cible;
-  const nomSujet = regionCle === '§sans' ? null : regionEl.querySelector('.region-nom h2').textContent;
+  const nomSujet = regionCle === '§sans' ? null : regionEl.dataset.nom;
   const zoneCle = cible.classList.contains('zone') ? cible.dataset.zone : '';
-  const nomGroupe = zoneCle ? cible.querySelector('h3').firstChild.textContent.trim() : null;
+  const nomGroupe = zoneCle ? cible.dataset.nom : null;
   const champs = {};
   if (cle(item.projet) !== cle(nomSujet) || item.etat === 'a_trier') champs.projet = nomSujet;
   if (cle(item.groupe) !== cle(nomGroupe) || 'projet' in champs) champs.groupe = nomGroupe;
