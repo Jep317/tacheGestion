@@ -2,6 +2,7 @@
 // l'appli ne fait qu'ajouter des éléments « à trier » et cocher ce qui est fait.
 import { createClient } from './vendor/supabase-js-2.45.4.js';
 import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
+import { echap, aujourdhui, isoJour, dateDe, jourSemaine, ajouterJours, heureCourte, minutesDe, UNITES, texteRecurrence, premiereDate, respecte, RANGS_HORIZON, horizonSelonEcheance, calculerDeplacement } from './logique.js?v=1';
 import { rendreMarkdown, texteSimple, tempsDeLecture, ouvrirEcrivain, brancherImages, brancherLiens, retroliens, renommerLiens, creerNoteLiee, fermerEcrivain, cleTitre, liensDe } from './editeur.js?v=4';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_KEY);
@@ -66,11 +67,6 @@ const etat = {
 // ---------- utilitaires ----------
 function lire(cle) { try { return localStorage.getItem('taches.' + cle); } catch { return null; } }
 function ecrire(cle, v) { try { localStorage.setItem('taches.' + cle, v); } catch { /* navigation privée */ } }
-function echap(t) {
-  return String(t ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-}
-// Date du jour à Paris (AAAA-MM-JJ), celle qu'utilise Claude pour les priorités du jour.
-function aujourdhui() { return new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Paris' }).format(new Date()); }
 function dateCourte(d) {
   return new Date(d + 'T12:00:00').toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' });
 }
@@ -293,7 +289,7 @@ function descendants(id) {
   for (const c of sousTaches(id)) res.push(c, ...descendants(c.id));
   return res;
 }
-const RANG = { maintenant: 0, bientot: 1, plus_tard: 2, un_jour: 3 };
+const RANG = RANGS_HORIZON;
 /** Une sous-tâche s'affiche aussi seule dans son horizon quand elle est plus urgente que son parent,
  *  ou quand son parent n'est pas visible (fait, autre catégorie, autre projet). */
 function visibleSeule(i, visibles) {
@@ -1581,16 +1577,7 @@ document.addEventListener('keydown', (e) => {
 // ---------- échéance, rappels et répétition ----------
 const JOURS = ['L', 'M', 'M', 'J', 'V', 'S', 'D']; // 1 = lundi … 7 = dimanche (comme la base)
 const NOMS_JOURS = ['lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi', 'dimanche'];
-const UNITES = { jour: ['jour', 'jours'], semaine: ['semaine', 'semaines'], mois: ['mois', 'mois'], an: ['an', 'ans'] };
 
-function isoJour(d) { // date locale -> 'AAAA-MM-JJ'
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-}
-function dateDe(iso) { return new Date(iso + 'T12:00:00'); }
-function jourSemaine(iso) { return ((dateDe(iso).getDay() + 6) % 7) + 1; }
-function ajouterJours(iso, n) { const d = dateDe(iso); d.setDate(d.getDate() + n); return isoJour(d); }
-function heureCourte(h) { return h ? h.slice(0, 5).replace(':', ' h ').replace(/ h 00$/, ' h') : ''; }
-function minutesDe(h) { const [a, b] = (h || '09:00').split(':').map(Number); return a * 60 + b; }
 function dateHeure(ts) {
   return new Date(ts).toLocaleString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 }
@@ -1603,49 +1590,7 @@ function tagEcheance(i) {
   return `<span class="tag echeance${classe}" title="${titre}">${jour}${i.echeance_heure ? ' ' + heureCourte(i.echeance_heure) : ''}</span>`;
 }
 
-function texteRecurrence(r, court = false) {
-  if (!r?.freq) return '';
-  const n = Math.max(1, r.intervalle || 1);
-  let t;
-  if (r.freq === 'semaine' && r.jours?.length) {
-    const jours = [...r.jours].sort().map((j) => NOMS_JOURS[j - 1]);
-    if (court) t = jours.length === 1 ? `le ${jours[0]}` : jours.map((j) => j.slice(0, 3)).join(', ');
-    else t = (n === 1 ? 'chaque ' : `toutes les ${n} semaines, le `) + jours.join(', ');
-    if (court && n > 1) t += ` /${n} sem.`;
-  } else if (r.freq === 'mois' && r.jour) {
-    t = (n === 1 ? 'tous les mois' : `tous les ${n} mois`) + `, le ${r.jour}`;
-    if (court) t = `le ${r.jour}${n > 1 ? ` /${n} mois` : ' du mois'}`;
-  } else {
-    const plusieurs = UNITES[r.freq]?.[1] || '';
-    if (court) t = n === 1 ? ({ jour: 'chaque jour', semaine: 'chaque semaine', mois: 'chaque mois', an: 'chaque année' }[r.freq]) : `${n} ${plusieurs}`;
-    else t = n === 1 ? ({ jour: 'tous les jours', semaine: 'toutes les semaines', mois: 'tous les mois', an: 'tous les ans' }[r.freq]) : `tous les ${n} ${plusieurs}`;
-  }
-  if (r.depuis === 'fait' && !court) t += ', à compter du jour où c\'est fait';
-  return t;
-}
 
-// Première date à partir d'aujourd'hui qui respecte la répétition (pour poser l'échéance de départ).
-function premiereDate(r, depuis = aujourdhui()) {
-  if (r.freq === 'semaine' && r.jours?.length) {
-    let d = depuis;
-    for (let k = 0; k < 7 && !r.jours.includes(jourSemaine(d)); k++) d = ajouterJours(d, 1);
-    return d;
-  }
-  if (r.freq === 'mois' && r.jour) {
-    const x = dateDe(depuis);
-    for (let k = 0; k < 2; k++) {
-      const fin = new Date(x.getFullYear(), x.getMonth() + 1 + k, 0).getDate();
-      const d = isoJour(new Date(x.getFullYear(), x.getMonth() + k, Math.min(r.jour, fin)));
-      if (d >= depuis) return d;
-    }
-  }
-  return depuis;
-}
-function respecte(r, iso) {
-  if (r.freq === 'semaine' && r.jours?.length) return r.jours.includes(jourSemaine(iso));
-  if (r.freq === 'mois' && r.jour) return dateDe(iso).getDate() === r.jour || dateDe(iso).getDate() === new Date(dateDe(iso).getFullYear(), dateDe(iso).getMonth() + 1, 0).getDate();
-  return true;
-}
 
 function rappelsDe(id) { return etat.rappels.filter((r) => r.item_id === id && new Date(r.quand) > Date.now() - 60e3); }
 
@@ -2473,13 +2418,8 @@ document.addEventListener('keydown', (e) => {
 // ---------- glisser-déposer des tâches : changer d'horizon ou d'ordre ----------
 // Souris : on attrape une tâche et on la fait glisser. Téléphone : appui long, puis on glisse.
 // Lâchée sur le titre d'une section (même repliée), elle va en tête de cette section.
-const RANGS_HORIZON = { maintenant: 0, bientot: 1, plus_tard: 2, un_jour: 3 };
 let glisse = null; // { item, el, x0, y0, actif, tactile, minuteur, fantome, repere, cible, recharger, ouvrirMinuteur }
 
-function horizonSelonEcheance(echeance) {
-  const jours = Math.round((dateDe(echeance) - dateDe(aujourdhui())) / 86400e3);
-  return jours <= 1 ? 'maintenant' : jours <= 7 ? 'bientot' : jours <= 30 ? 'plus_tard' : 'un_jour';
-}
 
 document.addEventListener('pointerdown', (e) => {
   if (BUREAU || glisse || (e.pointerType === 'mouse' && e.button !== 0)) return;
@@ -2611,17 +2551,9 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && glisse) 
 /** Range la tâche dans l'horizon choisi, à la place choisie, et renumérote l'ordre de cet horizon (1 = en tête). */
 async function deplacer(item, { horizon, avant, enTete }) {
   const voisins = etat.items.filter((i) => i.id !== item.id && i.horizon === horizon && i.etat !== 'a_trier' && TYPES_LISTE.includes(i.type));
-  let pos = enTete ? 0 : avant ? voisins.findIndex((i) => i.id === avant) : voisins.length;
-  if (pos < 0) pos = voisins.length;
-  voisins.splice(pos, 0, item);
+  const pos = enTete ? 0 : avant ? voisins.findIndex((i) => i.id === avant) : voisins.length;
   const avantDeplacement = { horizon: item.horizon, ordre: item.ordre ?? null };
-  const changes = [];
-  voisins.forEach((i, k) => {
-    const champs = {};
-    if (i.ordre !== k + 1) champs.ordre = k + 1;
-    if (i === item && i.horizon !== horizon) champs.horizon = horizon;
-    if (Object.keys(champs).length) changes.push({ i, champs, ancien: { horizon: i.horizon, ordre: i.ordre ?? null } });
-  });
+  const changes = calculerDeplacement(voisins, item, horizon, pos);
   if (!changes.length) return;
   // Tout de suite à l'écran, puis dans la base.
   for (const c of changes) Object.assign(c.i, c.champs);

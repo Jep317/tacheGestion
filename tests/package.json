@@ -1,0 +1,13 @@
+{
+  "name": "taches-tests",
+  "private": true,
+  "description": "Outils des tests (seulement pour les tests ; l'appli elle-même n'a besoin de rien).",
+  "type": "module",
+  "scripts": {
+    "test": "TZ=Europe/Paris node --test *.test.mjs",
+    "fonctionnel": "node --test fonctionnel/*.test.mjs"
+  },
+  "devDependencies": {
+    "playwright": "1.49.1"
+  }
+}

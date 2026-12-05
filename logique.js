@@ -1,0 +1,182 @@
+// Logique pure partagée par l'appli (app.js) et la Carte (carte.js) : dates, horizons, répétitions,
+// réordonnancement, rangement de la carte, plan des séquences.
+// Aucune dépendance au navigateur ni à Supabase : testée par « node --test » (dossier tests/).
+
+/** Texte sûr pour du HTML. */
+export function echap(t) {
+  return String(t ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+// ---------- dates (AAAA-MM-JJ) ----------
+/** Date du jour à Paris (AAAA-MM-JJ), celle qu'utilisent Claude et la base. */
+export function aujourdhui(maintenant = new Date()) {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Paris' }).format(maintenant);
+}
+/** Date locale -> 'AAAA-MM-JJ'. */
+export function isoJour(d) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+/** 'AAAA-MM-JJ' -> Date à midi (à l'abri des changements d'heure). */
+export function dateDe(iso) { return new Date(iso + 'T12:00:00'); }
+/** 1 = lundi … 7 = dimanche (comme isodow dans la base). */
+export function jourSemaine(iso) { return ((dateDe(iso).getDay() + 6) % 7) + 1; }
+export function ajouterJours(iso, n) { const d = dateDe(iso); d.setDate(d.getDate() + n); return isoJour(d); }
+/** Nombre de jours de « depuis » à « iso » (négatif si passé). */
+export function joursJusqua(iso, depuis = aujourdhui()) { return Math.round((dateDe(iso) - dateDe(depuis)) / 86400e3); }
+/** '09:30:00' -> '9 h 30', '14:00' -> '14 h'. */
+export function heureCourte(h) { return h ? h.slice(0, 5).replace(':', ' h ').replace(/ h 00$/, ' h') : ''; }
+/** '09:30' -> 570 (minutes depuis minuit), 9 h par défaut. */
+export function minutesDe(h) { const [a, b] = (h || '09:00').split(':').map(Number); return a * 60 + b; }
+
+// ---------- horizons ----------
+export const RANGS_HORIZON = { maintenant: 0, bientot: 1, plus_tard: 2, un_jour: 3 };
+/** Horizon qui correspond à une échéance (mêmes seuils que public.horizon_selon_echeance dans la base). */
+export function horizonSelonEcheance(echeance, auj = aujourdhui()) {
+  const jours = joursJusqua(echeance, auj);
+  return jours <= 1 ? 'maintenant' : jours <= 7 ? 'bientot' : jours <= 30 ? 'plus_tard' : 'un_jour';
+}
+
+// ---------- répétitions ----------
+const NOMS_JOURS = ['lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi', 'dimanche'];
+export const UNITES = { jour: ['jour', 'jours'], semaine: ['semaine', 'semaines'], mois: ['mois', 'mois'], an: ['an', 'ans'] };
+
+/** Description d'une répétition { freq, intervalle, jours, jour, depuis } : « tous les lundi, jeudi »… */
+export function texteRecurrence(r, court = false) {
+  if (!r?.freq) return '';
+  const n = Math.max(1, r.intervalle || 1);
+  let t;
+  if (r.freq === 'semaine' && r.jours?.length) {
+    const jours = [...r.jours].sort().map((j) => NOMS_JOURS[j - 1]);
+    if (court) t = jours.length === 1 ? `le ${jours[0]}` : jours.map((j) => j.slice(0, 3)).join(', ');
+    else t = (n === 1 ? 'chaque ' : `toutes les ${n} semaines, le `) + jours.join(', ');
+    if (court && n > 1) t += ` /${n} sem.`;
+  } else if (r.freq === 'mois' && r.jour) {
+    t = (n === 1 ? 'tous les mois' : `tous les ${n} mois`) + `, le ${r.jour}`;
+    if (court) t = `le ${r.jour}${n > 1 ? ` /${n} mois` : ' du mois'}`;
+  } else {
+    const plusieurs = UNITES[r.freq]?.[1] || '';
+    if (court) t = n === 1 ? ({ jour: 'chaque jour', semaine: 'chaque semaine', mois: 'chaque mois', an: 'chaque année' }[r.freq]) : `${n} ${plusieurs}`;
+    else t = n === 1 ? ({ jour: 'tous les jours', semaine: 'toutes les semaines', mois: 'tous les mois', an: 'tous les ans' }[r.freq]) : `tous les ${n} ${plusieurs}`;
+  }
+  if (r.depuis === 'fait' && !court) t += ', à compter du jour où c\'est fait';
+  return t;
+}
+
+function dernierJourDuMois(iso) { const d = dateDe(iso); return new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate(); }
+
+/** Première date à partir de « depuis » qui respecte la répétition (pour poser l'échéance de départ). */
+export function premiereDate(r, depuis = aujourdhui()) {
+  if (r.freq === 'semaine' && r.jours?.length) {
+    let d = depuis;
+    for (let k = 0; k < 7 && !r.jours.includes(jourSemaine(d)); k++) d = ajouterJours(d, 1);
+    return d;
+  }
+  if (r.freq === 'mois' && r.jour) {
+    const x = dateDe(depuis);
+    for (let k = 0; k < 2; k++) {
+      const fin = new Date(x.getFullYear(), x.getMonth() + 1 + k, 0).getDate();
+      const d = isoJour(new Date(x.getFullYear(), x.getMonth() + k, Math.min(r.jour, fin)));
+      if (d >= depuis) return d;
+    }
+  }
+  return depuis;
+}
+
+/** L'échéance « iso » tombe-t-elle sur un jour de la répétition ? (le 31 d'une répétition mensuelle = dernier jour des mois courts) */
+export function respecte(r, iso) {
+  if (r.freq === 'semaine' && r.jours?.length) return r.jours.includes(jourSemaine(iso));
+  if (r.freq === 'mois' && r.jour) return dateDe(iso).getDate() === Math.min(r.jour, dernierJourDuMois(iso));
+  return true;
+}
+
+// ---------- réordonner une liste (glisser-déposer) ----------
+/**
+ * Place « item » dans « horizon », à la position « pos » parmi « voisins » (les autres éléments de cet horizon, dans l'ordre).
+ * Renvoie les changements à écrire : [{ i, champs, ancien }], ordre renuméroté 1, 2, 3… sans trou.
+ */
+export function calculerDeplacement(voisins, item, horizon, pos) {
+  const liste = voisins.filter((i) => i !== item && i.id !== item.id);
+  if (pos == null || pos < 0 || pos > liste.length) pos = liste.length;
+  liste.splice(pos, 0, item);
+  const changes = [];
+  liste.forEach((i, k) => {
+    const champs = {};
+    if (i.ordre !== k + 1) champs.ordre = k + 1;
+    if (i === item && i.horizon !== horizon) champs.horizon = horizon;
+    if (Object.keys(champs).length) changes.push({ i, champs, ancien: { horizon: i.horizon, ordre: i.ordre ?? null } });
+  });
+  return changes;
+}
+
+// ---------- carte : rangement des rectangles ----------
+/** Rangement « en ligne d'horizon » : chaque rectangle va le plus haut possible, de gauche à droite.
+ *  Donne un ensemble compact, comme des pays sur une carte, au lieu de colonnes. Écrit x et y dans chaque rectangle. */
+export function empiler(rects, largeurMax, ecart) {
+  const W = Math.max(largeurMax, ...rects.map((r) => r.w)) + ecart;
+  let ciel = [{ x: 0, w: W, y: 0 }];
+  for (const r of rects) {
+    const w = r.w + ecart;
+    const h = r.h + ecart;
+    let mieux = null;
+    for (let i = 0; i < ciel.length; i++) {
+      const x = ciel[i].x;
+      if (x + w > W) break;
+      let y = 0;
+      let reste = w;
+      for (let j = i; reste > 0 && j < ciel.length; j++) { y = Math.max(y, ciel[j].y); reste -= ciel[j].w; }
+      if (reste > 0) continue;
+      if (!mieux || y < mieux.y - 0.5 || (Math.abs(y - mieux.y) <= 0.5 && x < mieux.x)) mieux = { x, y };
+    }
+    if (!mieux) mieux = { x: 0, y: Math.max(...ciel.map((s) => s.y)) };
+    r.x = mieux.x;
+    r.y = mieux.y;
+    const fin = mieux.x + w;
+    const nouveau = [];
+    for (const s of ciel) {
+      const sf = s.x + s.w;
+      if (sf <= mieux.x || s.x >= fin) { nouveau.push(s); continue; }
+      if (s.x < mieux.x) nouveau.push({ x: s.x, w: mieux.x - s.x, y: s.y });
+      if (sf > fin) nouveau.push({ x: fin, w: sf - fin, y: s.y });
+    }
+    nouveau.push({ x: mieux.x, w, y: mieux.y + h });
+    nouveau.sort((a, b) => a.x - b.x);
+    ciel = nouveau.reduce((acc, s) => {
+      const d = acc[acc.length - 1];
+      if (d && Math.abs(d.y - s.y) < 0.5 && Math.abs(d.x + d.w - s.x) < 0.5) d.w += s.w; else acc.push({ ...s });
+      return acc;
+    }, []);
+  }
+  return {
+    w: Math.max(0, ...rects.map((r) => r.x + r.w)),
+    h: Math.max(0, ...rects.map((r) => r.y + r.h)),
+  };
+}
+
+// ---------- séquences ----------
+/**
+ * Date prévue de chaque tâche d'une séquence : celles « du jour » aujourd'hui, puis « par_jour » tâches
+ * par jour travaillé à partir de demain. « taches » : les tâches ouvertes de la séquence, dans l'ordre.
+ * Renvoie Map(id -> 'AAAA-MM-JJ' ou null si en pause / sans jour).
+ */
+export function planSequence(s, taches, auj = aujourdhui()) {
+  const plan = new Map();
+  const reste = [];
+  for (const t of taches) { if (t.sequence_jour) plan.set(t.id, auj); else reste.push(t); }
+  const parJour = Math.max(1, s.par_jour || 1); // la base l'impose entre 1 et 20 ; 0 bouclerait sans fin
+  if (s.en_pause || !s.jours?.length) { for (const t of reste) plan.set(t.id, null); return plan; }
+  let d = auj;
+  let k = 0;
+  while (k < reste.length) {
+    d = ajouterJours(d, 1);
+    if (!s.jours.includes(jourSemaine(d))) continue;
+    for (let n = 0; n < parJour && k < reste.length; n++) plan.set(reste[k++].id, d);
+  }
+  return plan;
+}
+
+/** Colonne de la frise pour une date prévue. */
+export function colonneDeDate(d, auj = aujourdhui()) {
+  if (!d) return 'un_jour';
+  const j = joursJusqua(d, auj);
+  return j <= 0 ? 'auj' : j <= 7 ? 'semaine' : j <= 31 ? 'mois' : 'plus_tard';
+}
