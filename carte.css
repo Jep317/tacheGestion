@@ -1,0 +1,173 @@
+/* Vue « carte » en grand (essai) : notes sur une carte par sujets, tâches sur une frise. */
+body.page-carte { padding: 0; height: 100vh; overflow: hidden; display: flex; flex-direction: column; background: var(--fond); }
+.page-carte .toast { bottom: 24px; }
+
+.carte-haut {
+  flex: none; display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+  padding: 10px 20px; border-bottom: 1px solid var(--ligne); background: var(--fond); z-index: 10;
+}
+.carte-haut .onglets { flex: none; margin: 0 0 0 8px; padding: 0; border: 0; }
+.carte-haut .onglets button { padding: 6px 0; }
+.carte-haut h1 { margin: 0; font: 700 24px/1 var(--serif); letter-spacing: -.02em; }
+.carte-haut #carte-recherche { width: 240px; padding: 7px 14px; border-radius: 999px; font-size: 14px; }
+.carte-outils { display: flex; gap: 4px; margin-left: auto; }
+.outil {
+  border: 1px solid var(--ligne); background: var(--carte); color: var(--discret);
+  border-radius: 999px; padding: 6px 12px; font-size: 13px; min-width: 32px;
+}
+.outil:hover { color: var(--texte); border-color: var(--discret); }
+.carte-vide { padding: 60px 20px; text-align: center; color: var(--discret); }
+.carte-vide .principal { text-decoration: none; display: inline-block; }
+
+/* ---------- la carte des notes ---------- */
+.carte-vue { flex: 1; position: relative; overflow: hidden; }
+#vue-carte-notes {
+  cursor: grab; touch-action: none; user-select: none;
+  background-color: color-mix(in srgb, var(--texte) 2.5%, var(--fond));
+  background-image: radial-gradient(color-mix(in srgb, var(--texte) 10%, transparent) 1px, transparent 1px);
+  background-size: 22px 22px;
+}
+#vue-carte-notes.saisie { cursor: grabbing; }
+.carte-aide {
+  position: absolute; left: 12px; bottom: 10px; margin: 0; font-size: 12px; color: var(--discret);
+  pointer-events: none; z-index: 2; background: var(--fond); border: 1px solid var(--ligne);
+  border-radius: 999px; padding: 4px 12px; opacity: .92;
+}
+.monde { position: absolute; left: 0; top: 0; transform-origin: 0 0; will-change: transform; --s: 1; }
+.monde.anime { transition: transform .32s cubic-bezier(.2, .7, .2, 1); }
+
+.region {
+  position: absolute;
+  border-radius: 22px;
+  background: color-mix(in srgb, var(--teinte) 7%, var(--fond));
+  border: 1.5px solid color-mix(in srgb, var(--teinte) 28%, transparent);
+}
+.region.a-trier { border-style: dashed; background: var(--fond); }
+.region.sans { background: color-mix(in srgb, var(--texte) 3%, var(--fond)); border-color: var(--ligne); }
+.region.deplacee { box-shadow: 0 18px 50px rgba(0, 0, 0, .14); z-index: 3; }
+.region.cible { outline: 3px solid var(--teinte); outline-offset: 2px; }
+.region-nom {
+  position: absolute; left: 22px; top: 16px; display: flex; align-items: baseline; gap: 10px;
+  cursor: move; white-space: nowrap; transform-origin: 0 100%;
+}
+.region-nom h2 {
+  margin: 0; font: 700 26px/1.15 var(--serif); letter-spacing: -.015em;
+  color: color-mix(in srgb, var(--teinte) 75%, var(--texte));
+}
+.region-nom .compte, .zone h3 .compte { color: var(--pale); font: 500 13px var(--ui); }
+.zone { position: absolute; }
+.zone h3 {
+  margin: 0 0 10px; font: 600 12px/1.2 var(--ui); letter-spacing: .08em; text-transform: uppercase;
+  color: color-mix(in srgb, var(--teinte) 60%, var(--discret)); white-space: nowrap;
+}
+.zone:not(.libre) {
+  padding: 12px; margin: -12px; border-radius: 14px;
+}
+.zone.cible { background: color-mix(in srgb, var(--teinte) 14%, transparent); outline: 2px dashed var(--teinte); }
+.zone-notes { position: relative; }
+
+.note-carte {
+  position: absolute; box-sizing: border-box;
+  background: var(--carte); border: 1px solid var(--ligne); border-radius: 12px;
+  padding: 12px 14px; cursor: pointer;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .04);
+  transition: box-shadow .15s, opacity .2s;
+}
+.note-carte:hover { box-shadow: 0 4px 16px rgba(0, 0, 0, .10); border-color: color-mix(in srgb, var(--teinte) 35%, var(--ligne)); }
+.note-carte:focus-visible { outline: 2px solid var(--teinte); }
+.note-carte h4 { margin: 0 0 6px; font: 650 16px/1.3 var(--serif); letter-spacing: -.01em; overflow-wrap: anywhere; }
+.note-carte p {
+  margin: 0; font-size: 13.5px; line-height: 1.5; color: var(--discret); white-space: pre-line;
+  display: -webkit-box; -webkit-line-clamp: 8; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere;
+}
+.note-carte.brute p { color: var(--texte); font-style: italic; }
+.note-carte .meta, .tache-carte .meta { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; font-size: 12px; color: var(--pale); align-items: center; }
+.note-carte.soulevee, .tache-carte.soulevee { opacity: .3; }
+.fantome { box-shadow: 0 16px 40px rgba(0, 0, 0, .22) !important; opacity: .96; }
+.eteinte { opacity: .18; }
+.trouvee { box-shadow: 0 0 0 2px var(--accent) !important; }
+
+/* Vu de loin : les noms de région restent lisibles, les notes deviennent de simples pavés. */
+.monde.loin .region-nom { transform: scale(min(3.5, var(--max-nom, 3.5), calc(.75 / var(--s)))); }
+.monde.loin .zone h3 { transform: scale(min(2.4, calc(.55 / var(--s)))); transform-origin: 0 100%; }
+.monde.tres-loin .note-carte p, .monde.tres-loin .note-carte .meta { visibility: hidden; }
+.monde.tres-loin .zone h3 { visibility: hidden; }
+
+/* ---------- la frise des tâches ---------- */
+.frise-vue { overflow: auto; }
+.frise {
+  display: grid;
+  grid-template-columns: 150px repeat(var(--cols), minmax(270px, 1fr));
+  width: max(100%, calc(150px + var(--cols) * 270px));
+  align-items: stretch;
+}
+.frise .coin, .tete-col { position: sticky; top: 0; z-index: 4; background: var(--fond); border-bottom: 1px solid var(--ligne); }
+.frise .coin { left: 0; z-index: 5; }
+.tete-col { padding: 14px 14px 10px; display: flex; flex-direction: column; gap: 1px; position: sticky; }
+.tete-col strong { font: 700 19px/1.2 var(--serif); letter-spacing: -.01em; }
+.tete-col span { font-size: 12.5px; color: var(--discret); }
+.tete-col .compte { position: absolute; right: 14px; top: 16px; color: var(--pale); }
+.tete-col.col-retard strong { color: var(--alerte); }
+.tete-col.col-auj { background: color-mix(in srgb, var(--accent) 7%, var(--fond)); }
+.tete-col.col-auj strong { color: var(--accent); }
+.tete-col.col-a_trier strong, .tete-col.col-un_jour strong { color: var(--discret); }
+.tete-ligne {
+  position: sticky; left: 0; z-index: 3; background: var(--fond);
+  padding: 16px 12px 16px 18px; border-bottom: 1px solid var(--ligne);
+  border-left: 4px solid var(--teinte);
+  display: flex; flex-direction: column; gap: 2px;
+}
+.tete-ligne span:first-child { font: 650 15px/1.25 var(--serif); }
+.tete-ligne .compte { font-size: 12px; color: var(--pale); }
+.case-frise {
+  padding: 12px; border-bottom: 1px solid var(--ligne); border-left: 1px dashed var(--ligne);
+  display: flex; flex-direction: column; gap: 10px; min-height: 80px;
+}
+.case-frise.col-auj { background: color-mix(in srgb, var(--accent) 4%, transparent); }
+.case-frise.col-retard { background: color-mix(in srgb, var(--alerte) 4%, transparent); }
+.case-frise.col-un_jour, .case-frise.col-a_trier { background: color-mix(in srgb, var(--texte) 2%, transparent); }
+.case-frise.cible { background: color-mix(in srgb, var(--accent) 12%, transparent); outline: 2px dashed var(--accent); outline-offset: -4px; }
+
+.tache-carte {
+  background: var(--carte); border: 1px solid var(--ligne); border-radius: 12px; padding: 10px 12px;
+  cursor: grab; box-shadow: 0 1px 2px rgba(0, 0, 0, .04); transition: box-shadow .15s, opacity .2s;
+  user-select: none; touch-action: none;
+}
+.tache-carte:hover { box-shadow: 0 4px 14px rgba(0, 0, 0, .09); }
+.tache-carte.prioritaire { border-color: color-mix(in srgb, var(--accent) 45%, var(--ligne)); }
+.tache-carte.brute h4 { font-style: italic; font-weight: 450; }
+.tache-carte .ligne-titre { display: flex; gap: 9px; align-items: flex-start; }
+.tache-carte h4 { margin: 0; font: 600 15px/1.35 var(--ui); overflow-wrap: anywhere; }
+.tache-carte .contexte { color: var(--pale); font-weight: 450; }
+.tache-carte .raison { margin: 6px 0 0 27px; font-size: 12.5px; color: var(--accent); font-style: italic; }
+.tache-carte .extrait { margin: 6px 0 0 27px; font-size: 13px; color: var(--discret); line-height: 1.45; }
+.tache-carte .meta { margin-left: 27px; }
+.tache-carte .tag.sujet { color: var(--discret); }
+.tache-carte .barre { display: inline-block; width: 28px; height: 3px; background: var(--ligne); border-radius: 2px; margin-left: 5px; vertical-align: middle; overflow: hidden; }
+.tache-carte .barre i { display: block; height: 100%; background: var(--accent); }
+.case {
+  flex: none; width: 18px; height: 18px; margin-top: 1px; border-radius: 50%;
+  border: 1.5px solid var(--pale); background: none; padding: 0; cursor: pointer;
+}
+.case:hover { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 15%, transparent); }
+.case.petite { width: 14px; height: 14px; margin: 0 7px 0 0; vertical-align: -2px; }
+.liste-carte { list-style: none; margin: 8px 0 0 27px; padding: 0; font-size: 13.5px; color: var(--texte); }
+.liste-carte li { padding: 2px 0; display: flex; align-items: baseline; }
+.liste-carte li.coche { color: var(--pale); text-decoration: line-through; }
+.liste-carte .puce { width: 21px; flex: none; color: var(--pale); }
+.liste-carte .plus { color: var(--pale); font-size: 12.5px; }
+
+/* ---------- aperçu d'une tâche ---------- */
+.apercu {
+  position: fixed; top: 0; right: 0; bottom: 0; width: min(440px, 100%); z-index: 30;
+  background: var(--fond); border-left: 1px solid var(--ligne); box-shadow: -12px 0 40px rgba(0, 0, 0, .08);
+  padding: 28px 28px 24px; overflow-y: auto;
+}
+.apercu h2 { margin: 6px 0 14px; font: 700 26px/1.2 var(--serif); letter-spacing: -.015em; }
+.apercu h3 { margin: 22px 0 6px; font: 600 12px var(--ui); letter-spacing: .08em; text-transform: uppercase; color: var(--discret); }
+.apercu .surtitre { margin: 0; font-size: 13px; color: var(--discret); }
+.apercu .liste-carte { margin-left: 0; }
+.apercu .fin { display: flex; justify-content: space-between; align-items: center; margin-top: 28px; }
+.fermer-apercu { position: absolute; top: 12px; right: 12px; border: 0; background: none; color: var(--pale); font-size: 16px; width: 32px; height: 32px; border-radius: 50%; }
+.fermer-apercu:hover { background: var(--survol); color: var(--texte); }
+body.glisse-en-cours, body.glisse-en-cours * { cursor: grabbing !important; }

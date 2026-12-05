@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Carte</title>
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="preload" href="polices/source-serif.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="polices/inter.woff2" as="font" type="font/woff2" crossorigin>
+  <!-- Vue « carte » en grand (essai) : les notes rangées par régions (sujets), les tâches sur une frise.
+       Tout est dans carte.html, carte.js et carte.css ; pour retirer l'essai, supprimer ces trois fichiers
+       et le bouton « Carte » d'app.js. -->
+  <script>
+    document.write('<link rel="stylesheet" href="style.css?v=' + Date.now() + '">');
+    document.write('<link rel="stylesheet" href="carte.css?v=' + Date.now() + '">');
+  </script>
+</head>
+<body class="page-carte">
+  <header class="carte-haut">
+    <h1>Carte</h1>
+    <nav class="onglets" role="tablist">
+      <button role="tab" data-mode="notes" aria-selected="true">Notes</button>
+      <button role="tab" data-mode="taches" aria-selected="false">Tâches</button>
+    </nav>
+    <input id="carte-recherche" type="search" placeholder="Rechercher…" autocomplete="off">
+    <div class="carte-outils">
+      <button type="button" id="btn-zoom-moins" class="outil" title="Dézoomer (−)" data-pour="notes">−</button>
+      <button type="button" id="btn-tout-voir" class="outil" title="Tout voir (0)" data-pour="notes">Tout voir</button>
+      <button type="button" id="btn-zoom-plus" class="outil" title="Zoomer (+)" data-pour="notes">+</button>
+      <button type="button" id="btn-reorganiser" class="outil" title="Remettre les régions à leur place automatique" data-pour="notes">Réorganiser</button>
+    </div>
+  </header>
+
+  <main id="carte-connexion" class="carte-vide" hidden>
+    <p>Connecte-toi d'abord dans l'appli, puis reviens ici.</p>
+    <p><a class="principal" href="./">Ouvrir l'appli</a></p>
+  </main>
+
+  <main id="vue-carte-notes" class="carte-vue" hidden>
+    <div id="monde" class="monde"></div>
+    <p class="carte-aide">Molette : zoomer · glisser le fond : se déplacer · glisser une note : la changer de sujet ou de groupe · glisser le nom d'une région : la déplacer</p>
+  </main>
+
+  <main id="vue-carte-taches" class="carte-vue frise-vue" hidden>
+    <div id="frise" class="frise"></div>
+  </main>
+
+  <aside id="apercu" class="apercu" hidden></aside>
+  <div id="toast" class="toast" role="status" hidden></div>
+
+  <script type="module">import('./carte.js?v=' + Date.now());</script>
+</body>
+</html>
