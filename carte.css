@@ -94,7 +94,9 @@ body.page-carte { padding: 0; height: 100vh; overflow: hidden; display: flex; fl
 .monde.tres-loin .zone h3 { visibility: hidden; }
 
 /* ---------- la frise des tâches ---------- */
-.frise-vue { overflow: auto; }
+.frise-vue { overflow: auto; touch-action: pan-x pan-y; cursor: grab; }
+.frise-vue.saisie { cursor: grabbing; user-select: none; }
+.frise-vue button { cursor: pointer; }
 .frise {
   display: grid;
   grid-template-columns: 150px repeat(var(--cols), minmax(270px, 1fr));
@@ -235,7 +237,7 @@ body.glisse-en-cours, body.glisse-en-cours * { cursor: grabbing !important; }
   .carte-outils { margin-left: 0; flex-wrap: wrap; }
   .outil { padding: 5px 10px; font-size: 12.5px; }
   .carte-aide { display: none; }
-  #btn-zoom-moins, #btn-zoom-plus, #btn-reorganiser { display: none; } /* au doigt : pincer pour zoomer */
+  #btn-zoom-moins, #btn-zoom-plus, #btn-reorganiser { display: none !important; } /* au doigt : pincer pour zoomer */
   .frise { grid-template-columns: 96px repeat(var(--cols), minmax(230px, 1fr)); width: max(100%, calc(96px + var(--cols) * 230px)); }
   .tete-ligne { padding: 12px 8px 12px 10px; }
   .tete-ligne span:first-child { font-size: 13.5px; }
