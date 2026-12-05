@@ -15,7 +15,8 @@ const TYPES_TACHE = ['tache', 'course'];
 const COULEURS = 8;
 
 const etat = {
-  mode: lire('carte.mode') || 'notes',
+  // ?mode=notes|taches (bouton du widget Android selon l'onglet ouvert), sinon le dernier mode utilisé.
+  mode: new URLSearchParams(location.search).get('mode') || lire('carte.mode') || 'notes',
   items: [],
   categories: [],
   liens: [],
@@ -534,8 +535,45 @@ document.addEventListener('keydown', (e) => {
 addEventListener('resize', () => { if (etat.mode === 'notes' && etat.vue) appliquerVue(); });
 
 // ---------- glisser : le fond (se déplacer), une note (la ranger ailleurs), le nom d'une région (la déplacer) ----------
+// ---------- au doigt : pincer pour zoomer, appui long pour glisser une note, une tâche ou un sujet ----------
+const doigts = new Map(); // pointerId -> { x, y }
+let pince = null; // { d, cx, cy, vue }
+const APPUI_LONG = 420;
+function centreEtEcart() {
+  const [a, b] = [...doigts.values()];
+  return { cx: (a.x + b.x) / 2, cy: (a.y + b.y) / 2, d: Math.hypot(a.x - b.x, a.y - b.y) || 1 };
+}
 document.addEventListener('pointerdown', (e) => {
-  if (glisse || ecrivainOuvert || (e.pointerType === 'mouse' && e.button !== 0)) return;
+  if (e.pointerType !== 'touch' || etat.mode !== 'notes' || ecrivainOuvert || !e.target.closest('#vue-carte-notes')) return;
+  doigts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (doigts.size === 2 && etat.vue) {
+    // Deuxième doigt : on abandonne le glisser en cours et on pince.
+    if (glisse) { clearTimeout(glisse.minuteur); if (glisse.actif) finirGlisse(null, true); glisse = null; }
+    const c = centreEtEcart();
+    pince = { ...c, vue: { ...etat.vue } };
+  }
+}, true);
+document.addEventListener('pointermove', (e) => {
+  if (!doigts.has(e.pointerId)) return;
+  doigts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (!pince || doigts.size < 2) return;
+  const c = centreEtEcart();
+  const r = $('#vue-carte-notes').getBoundingClientRect();
+  const s = Math.min(2, Math.max(0.08, pince.vue.s * (c.d / pince.d)));
+  const k = s / pince.vue.s;
+  const ox = pince.cx - r.left;
+  const oy = pince.cy - r.top;
+  etat.vue = { s, x: ox - (ox - pince.vue.x) * k + (c.cx - pince.cx), y: oy - (oy - pince.vue.y) * k + (c.cy - pince.cy) };
+  appliquerVue();
+}, true);
+const leverDoigt = (e) => { doigts.delete(e.pointerId); if (doigts.size < 2) pince = null; };
+document.addEventListener('pointerup', leverDoigt, true);
+document.addEventListener('pointercancel', leverDoigt, true);
+// Pendant qu'on glisse une tâche au doigt, la frise ne défile pas sous le doigt.
+document.addEventListener('touchmove', (e) => { if (glisse?.actif && glisse.type === 'tache') e.preventDefault(); }, { passive: false });
+
+document.addEventListener('pointerdown', (e) => {
+  if (glisse || pince || ecrivainOuvert || (e.pointerType === 'mouse' && e.button !== 0)) return;
   if (e.target.closest('.carte-haut, .apercu, .toast, button, input, a')) return;
   const base = { x0: e.clientX, y0: e.clientY, actif: false, id: e.pointerId };
   if (etat.mode === 'notes') {
@@ -553,6 +591,20 @@ document.addEventListener('pointerdown', (e) => {
     glisse = { ...base, type: 'tache', el: t, item: trouver(t.dataset.carteId) };
   }
   if (glisse.type === 'fond') { e.preventDefault(); $('#vue-carte-notes').classList.add('saisie'); }
+  // Au doigt, une note, une tâche ou un sujet ne se soulève qu'après un appui long ; avant, glisser déplace la carte.
+  if (e.pointerType !== 'mouse' && glisse.type !== 'fond') {
+    const g = glisse;
+    g.attente = true;
+    g.minuteur = setTimeout(() => {
+      if (glisse !== g) return;
+      g.attente = false;
+      navigator.vibrate?.(15);
+      g.actif = true;
+      if (g.fixe) { glisse = null; toast('Claude range cette note au prochain tri : ouvre-la pour la lire.'); return; }
+      if (g.type === 'note' || g.type === 'tache') commencerFantome(g, { clientX: g.x0, clientY: g.y0 });
+      if (g.type === 'region') g.el.classList.add('deplacee');
+    }, APPUI_LONG);
+  }
 });
 
 document.addEventListener('pointermove', (e) => {
@@ -560,6 +612,13 @@ document.addEventListener('pointermove', (e) => {
   if (!g || e.pointerId !== g.id) return;
   const dx = e.clientX - g.x0;
   const dy = e.clientY - g.y0;
+  if (g.attente) {
+    if (Math.hypot(dx, dy) < 8) return;
+    // Le doigt a bougé avant l'appui long : c'est la carte qu'on déplace (ou la frise qui défile).
+    clearTimeout(g.minuteur);
+    if (etat.mode !== 'notes') { glisse = null; return; }
+    Object.assign(g, { type: 'fond', attente: false, vx: etat.vue.x, vy: etat.vue.y, el: null, titre: null });
+  }
   if (!g.actif) {
     if (Math.hypot(dx, dy) < 5) return;
     g.actif = true;
@@ -644,6 +703,7 @@ function finirGlisse(e, annule = false) {
   const g = glisse;
   if (!g || (e && e.pointerId !== g.id)) return;
   glisse = null;
+  clearTimeout(g.minuteur);
   cancelAnimationFrame(minuteurDefile);
   $('#vue-carte-notes').classList.remove('saisie');
   document.body.classList.remove('glisse-en-cours');
