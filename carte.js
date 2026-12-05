@@ -445,6 +445,15 @@ $('#vue-carte-notes').addEventListener('wheel', (e) => {
   zoomer(Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0018)), e.clientX - r.left, e.clientY - r.top);
 }, { passive: false });
 $('#btn-tout-voir').addEventListener('click', toutVoir);
+// Double-clic dans le vide de la carte : on recentre la vue sur ce point.
+$('#vue-carte-notes').addEventListener('dblclick', (e) => {
+  if (!etat.vue || e.target.closest('.note-carte, .region-nom, .zone h3, .titres li, button')) return;
+  const r = e.currentTarget.getBoundingClientRect();
+  etat.vue.x += r.width / 2 - (e.clientX - r.left);
+  etat.vue.y += r.height / 2 - (e.clientY - r.top);
+  getSelection()?.removeAllRanges();
+  appliquerVue(true);
+});
 $('#btn-zoom-plus').addEventListener('click', () => zoomer(1.3));
 $('#btn-zoom-moins').addEventListener('click', () => zoomer(1 / 1.3));
 // Réduire / agrandir une région ou un groupe (mémorisé), ou toutes les régions d'un coup.
