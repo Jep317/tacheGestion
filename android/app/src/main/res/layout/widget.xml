@@ -98,27 +98,6 @@
             android:scaleType="fitCenter"
             android:src="@drawable/ic_courses" />
 
-        <ImageButton
-            android:id="@+id/btn_dicter"
-            android:layout_width="36dp"
-            android:layout_height="36dp"
-            android:layout_marginStart="4dp"
-            android:background="@drawable/fond_bouton"
-            android:contentDescription="Dicter"
-            android:padding="7dp"
-            android:scaleType="fitCenter"
-            android:src="@drawable/ic_micro" />
-
-        <ImageButton
-            android:id="@+id/btn_ajouter"
-            android:layout_width="36dp"
-            android:layout_height="36dp"
-            android:layout_marginStart="6dp"
-            android:background="@drawable/fond_bouton"
-            android:contentDescription="Ajouter"
-            android:padding="7dp"
-            android:scaleType="fitCenter"
-            android:src="@drawable/ic_ajouter" />
     </LinearLayout>
 
     <!-- Filtre comme sur PC : une pastille Catégorie et une pastille Sujet (toucher pour choisir), mémorisé par widget. -->
@@ -193,7 +172,9 @@
             android:layout_height="match_parent"
             android:divider="@android:color/transparent"
             android:dividerHeight="0dp"
-            android:scrollbars="none" />
+            android:scrollbars="none"
+            android:clipToPadding="false"
+            android:paddingBottom="64dp" />
 
         <TextView
             android:id="@+id/vide"
@@ -203,5 +184,35 @@
             android:text="Chargement…"
             android:textColor="@color/discret"
             android:textSize="14sp" />
+
+        <!-- Dicter et Ajouter : flottants en bas à droite, pour laisser la place aux onglets en haut. -->
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="bottom|end"
+            android:layout_marginBottom="4dp"
+            android:orientation="horizontal">
+
+            <ImageButton
+                android:id="@+id/btn_dicter"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:background="@drawable/fond_bouton"
+                android:contentDescription="Dicter"
+                android:padding="12dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_micro" />
+
+            <ImageButton
+                android:id="@+id/btn_ajouter"
+                android:layout_width="52dp"
+                android:layout_height="52dp"
+                android:layout_marginStart="10dp"
+                android:background="@drawable/fond_bouton"
+                android:contentDescription="Ajouter"
+                android:padding="13dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_ajouter" />
+        </LinearLayout>
     </FrameLayout>
 </LinearLayout>

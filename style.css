@@ -1091,3 +1091,18 @@ body.fiche-seule #vue-courses, body.fiche-seule .btn-masquer, body.fiche-seule .
 body.fiche-seule .barre-reduite, body.fiche-seule .btn-carte { display: none !important; }
 body.fiche-seule #vue-liste { display: block !important; }
 body.fiche-seule #contenu { padding-top: 6px; }
+
+/* « Aujourd'hui » et séquences : repliables comme les rubriques, mais le grand titre reste */
+.aujourdhui > summary, .sequence-jour > summary {
+  list-style: none; cursor: pointer; display: flex; align-items: baseline; gap: 10px;
+  -webkit-user-select: none; user-select: none;
+}
+.aujourdhui > summary::-webkit-details-marker, .sequence-jour > summary::-webkit-details-marker { display: none; }
+.aujourdhui > summary .compte { font-size: 13px; color: var(--pale); font-variant-numeric: tabular-nums; }
+.aujourdhui > summary::after, .sequence-jour > summary::after {
+  content: "▾"; margin-left: auto; padding: 0 4px; font-size: 14px; color: var(--pale); transition: transform .15s;
+}
+.aujourdhui:not([open]) > summary::after, .sequence-jour:not([open]) > summary::after { transform: rotate(-90deg); }
+.aujourdhui > summary:hover::after, .sequence-jour > summary:hover::after { color: var(--texte); }
+.aujourdhui:not([open]) { margin-bottom: 0; }
+.sequence-jour > summary > h2 { flex: 1; }

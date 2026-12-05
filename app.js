@@ -1075,10 +1075,12 @@ function blocAujourdhui() {
     .filter((i) => i.priorite_jour === jour && (i.etat === 'a_faire' || i.etat === 'en_cours'))
     .sort((a, b) => (a.priorite_rang ?? 9) - (b.priorite_rang ?? 9));
   if (!prio.length) return '';
-  return `<section class="aujourdhui">
-    <h2>Aujourd'hui</h2>
+  // Repliable comme les autres rubriques (état retenu), mais avec un grand titre.
+  const ouvert = etat.sections.aujourdhui ?? true;
+  return `<details class="aujourdhui" data-section="aujourdhui" ${ouvert ? 'open' : ''}>
+    <summary><h2>Aujourd'hui</h2> <span class="compte">${prio.length}</span></summary>
     <ul class="items">${prio.map((i) => carte(i, { raison: i.priorite_raison, contexte: true, arbre: false })).join('')}</ul>
-  </section>`;
+  </details>`;
 }
 
 // ---------- séquences : les tâches du jour de chaque plan de travail ----------
@@ -1096,12 +1098,13 @@ function blocSequences() {
     const suivante = ouvertes.filter((i) => !i.sequence_jour).sort((a, b) => (a.sequence_rang ?? 0) - (b.sequence_rang ?? 0))[0];
     const avancer = suivante && s.mode === 'limite' && !duJour.length
       ? `<button type="button" class="lien" data-seq-avancer="${suivante.id}">Avancer la suivante</button>` : '';
-    html += `<section class="sequence-jour" style="--seq:${echap(s.couleur || '#3b7a6b')}">
-      <h2><button type="button" class="seq-titre" data-seq-ouvrir="${s.id}" title="Régler la séquence">Séquence · ${echap(s.nom)}</button>
-        <span class="seq-prog">${faites.length}/${total} · ${duJour.length + faitesAujourdhui.length} aujourd'hui</span></h2>
+    const ouvert = etat.sections['seq:' + s.id] ?? true;
+    html += `<details class="sequence-jour" data-section="seq:${s.id}" style="--seq:${echap(s.couleur || '#3b7a6b')}" ${ouvert ? 'open' : ''}>
+      <summary><h2><button type="button" class="seq-titre" data-seq-ouvrir="${s.id}" title="Régler la séquence">Séquence · ${echap(s.nom)}</button>
+        <span class="seq-prog">${faites.length}/${total} · ${duJour.length + faitesAujourdhui.length} aujourd'hui</span></h2></summary>
       ${duJour.length ? `<ul class="items">${duJour.map((i) => carte(i, { arbre: true })).join('')}</ul>`
         : `<p class="seq-fini">✓ Tout est fait pour aujourd'hui. ${avancer}</p>`}
-    </section>`;
+    </details>`;
   }
   return html;
 }
@@ -1115,7 +1118,7 @@ function ouvrirSequence(id) {
 
 document.addEventListener('click', async (e) => {
   const o = e.target.closest('[data-seq-ouvrir]');
-  if (o) { ouvrirSequence(o.dataset.seqOuvrir); return; }
+  if (o) { e.preventDefault(); ouvrirSequence(o.dataset.seqOuvrir); return; } // ne replie pas le bloc
   const a = e.target.closest('[data-seq-avancer]');
   if (!a) return;
   a.disabled = true;
