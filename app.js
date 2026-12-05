@@ -2,7 +2,7 @@
 // l'appli ne fait qu'ajouter des éléments « à trier » et cocher ce qui est fait.
 import { createClient } from './vendor/supabase-js-2.45.4.js';
 import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
-import { echap, aujourdhui, isoJour, dateDe, jourSemaine, ajouterJours, heureCourte, minutesDe, UNITES, texteRecurrence, premiereDate, respecte, RANGS_HORIZON, horizonSelonEcheance, calculerDeplacement, memeContenu } from './logique.js?v=2';
+import { echap, aujourdhui, isoJour, dateDe, jourSemaine, ajouterJours, heureCourte, minutesDe, UNITES, texteRecurrence, premiereDate, respecte, RANGS_HORIZON, horizonSelonEcheance, calculerDeplacement, echoInutile } from './logique.js?v=2';
 import { rendreMarkdown, texteSimple, tempsDeLecture, ouvrirEcrivain, brancherImages, brancherLiens, retroliens, renommerLiens, creerNoteLiee, fermerEcrivain, cleTitre, liensDe } from './editeur.js?v=4';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_KEY);
@@ -183,7 +183,7 @@ function surChangement(e) {
 function dejaAJour(e) {
   if (e.eventType === 'DELETE') return !trouver(e.old?.id);
   const local = e.new && (etat.items.find((i) => i.id === e.new.id) || (etat.courses?.id === e.new.id ? etat.courses : null));
-  return memeContenu(local, e.new);
+  return echoInutile(local, e.new);
 }
 
 async function charger(parties = null) {

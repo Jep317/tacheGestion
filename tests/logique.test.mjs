@@ -170,3 +170,10 @@ test('memeContenu : écho de ses propres écritures en temps réel', async () =>
   assert.equal(memeContenu({ id: 'a', recurrence: { freq: 'jour' } }, { id: 'a', recurrence: { freq: 'jour' } }), true);
   assert.equal(memeContenu(null, { id: 'a' }), false);
 });
+
+test('echoInutile : une tâche faite n\'est jamais un écho à ignorer', async () => {
+  const { echoInutile } = await import('../logique.js');
+  const local = { id: 'a', etat: 'fait', titre: 'T' };
+  assert.equal(echoInutile(local, { id: 'a', etat: 'fait', titre: 'T' }), false);
+  assert.equal(echoInutile({ id: 'a', etat: 'a_faire' }, { id: 'a', etat: 'a_faire' }), true);
+});

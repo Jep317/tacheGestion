@@ -6,7 +6,7 @@
 // Pour retirer l'essai : supprimer carte.html, carte.js, carte.css et le bouton « Carte » d'app.js / index.html.
 import { createClient } from './vendor/supabase-js-2.45.4.js';
 import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
-import { echap, aujourdhui, dateDe, ajouterJours, joursJusqua, empiler, planSequence, colonneDeDate, memeContenu } from './logique.js?v=2';
+import { echap, aujourdhui, dateDe, ajouterJours, joursJusqua, empiler, planSequence, colonneDeDate, echoInutile } from './logique.js?v=2';
 import { texteSimple, tempsDeLecture, ouvrirEcrivain, brancherImages, brancherLiens, renommerLiens, creerNoteLiee, fermerEcrivain, cleTitre, liensDe } from './editeur.js?v=4';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_KEY);
@@ -90,7 +90,7 @@ async function demarrer() {
   sb.channel('carte')
     // L'écho de ce que la Carte vient elle-même d'écrire (déjà à l'écran) ne relance pas de chargement.
     .on('postgres_changes', { event: '*', schema: 'public', table: 'items' }, (e) => {
-      if (e.eventType === 'DELETE' ? !trouver(e.old?.id) : memeContenu(trouver(e.new?.id), e.new)) return;
+      if (e.eventType === 'DELETE' ? !trouver(e.old?.id) : echoInutile(trouver(e.new?.id), e.new)) return;
       chargerBientot();
     })
     .on('postgres_changes', { event: '*', schema: 'public', table: 'categories' }, chargerBientot)

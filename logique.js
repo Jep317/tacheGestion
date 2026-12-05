@@ -192,3 +192,7 @@ export function memeContenu(local, nouveau, ignores = ['modifie_le', 'trie_le'])
   return Object.keys(nouveau).every((k) => !(k in local) || ignores.includes(k)
     || JSON.stringify(local[k] ?? null) === JSON.stringify(nouveau[k] ?? null));
 }
+/** Écho à ignorer : même contenu, et toujours ouvert (une tâche faite ou abandonnée doit quitter la liste au rechargement). */
+export function echoInutile(local, nouveau) {
+  return ['a_trier', 'a_faire', 'en_cours'].includes(nouveau?.etat) && memeContenu(local, nouveau);
+}
