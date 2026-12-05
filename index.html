@@ -10,6 +10,8 @@
   <link rel="apple-touch-icon" href="icons/icon-192.png">
   <link rel="preload" href="polices/source-serif.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="polices/inter.woff2" as="font" type="font/woff2" crossorigin>
+  <!-- Panneau Windows : la carte s'ouvre dans une fenêtre « note en grand » réservée (même session, pas de nouvelle version du panneau). -->
+  <script>if (new URLSearchParams(location.search).get('ecrire') === 'ca47e000-0000-0000-0000-000000000000') location.replace('carte.html');</script>
   <!-- Toujours la dernière version du style et du code (sans attendre le cache de 10 min de GitHub Pages) -->
   <script>document.write('<link rel="stylesheet" href="style.css?v=' + Date.now() + '">');</script>
   <noscript><link rel="stylesheet" href="style.css"></noscript>
@@ -35,6 +37,7 @@
         <button role="tab" data-vue="liste" aria-selected="true">Liste</button>
         <button role="tab" data-vue="notes" aria-selected="false">Notes</button>
         <button role="tab" data-vue="courses" aria-selected="false">🛒 Courses</button>
+        <button type="button" id="btn-carte" class="btn-carte" title="Ouvrir la carte des notes et la frise des tâches en grand">⤢ Carte</button>
       </nav>
       <div id="filtres" class="espaces" role="group" aria-label="Catégories"></div>
       <div id="projets" class="espaces projets" role="group" aria-label="Sujets" hidden></div>

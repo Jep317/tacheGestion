@@ -1188,6 +1188,14 @@ function ouvrirEnGrand(item) {
   if (PANNEAU) window.open('taches://ecrire/' + encodeURIComponent(item.id));
   else window.open(location.pathname + '?ecrire=' + encodeURIComponent(item.id), 'note-' + item.id, 'popup,width=900,height=780');
 }
+// Vue « carte » en grand (essai) : carte.html. Dans le panneau Windows, elle s'ouvre dans une vraie fenêtre
+// (celle des notes en grand, avec un identifiant réservé que index.html redirige vers carte.html).
+function ouvrirCarte() {
+  if (PANNEAU) window.open('taches://ecrire/ca47e000-0000-0000-0000-000000000000');
+  else window.open('carte.html', 'carte-taches');
+}
+if (EN_GRAND_POSSIBLE && !BUREAU) $('#btn-carte').addEventListener('click', ouvrirCarte);
+else $('#btn-carte').hidden = true;
 const dernierClicNote = { id: null, t: 0 };
 // Pas de sélection de mot au double-clic sur un titre de note.
 document.addEventListener('mousedown', (e) => {
