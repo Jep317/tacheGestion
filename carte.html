@@ -29,6 +29,7 @@
       <button type="button" id="btn-tout-voir" class="outil" title="Tout voir (0)" data-pour="notes">Tout voir</button>
       <button type="button" id="btn-zoom-plus" class="outil" title="Zoomer (+)" data-pour="notes">+</button>
       <button type="button" id="btn-tout-reduire" class="outil" title="Réduire ou agrandir tous les sujets" data-pour="notes">Tout réduire</button>
+      <button type="button" id="btn-sequences" class="outil" title="Séquences : des tâches dans l'ordre, quelques-unes par jour" data-pour="taches">Séquences</button>
       <button type="button" id="btn-reorganiser" class="outil" title="Remettre les régions à leur place automatique" data-pour="notes">Réorganiser</button>
     </div>
   </header>
@@ -48,6 +49,7 @@
   </main>
 
   <aside id="apercu" class="apercu" hidden></aside>
+  <aside id="sequences" class="apercu sequences-panneau" hidden></aside>
   <div id="toast" class="toast" role="status" hidden></div>
 
   <script type="module">import('./carte.js?v=' + Date.now());</script>

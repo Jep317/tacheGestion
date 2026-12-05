@@ -99,7 +99,11 @@ async function demarrer() {
     .on('postgres_changes', { event: '*', schema: 'public', table: 'checklist' }, chargerBientot)
     .on('postgres_changes', { event: '*', schema: 'public', table: 'liens' }, chargerBientot)
     .on('postgres_changes', { event: '*', schema: 'public', table: 'types_liens' }, chargerBientot)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'sequences' }, chargerBientot)
     .subscribe();
+  // Clic sur le titre d'une séquence dans la liste, le panneau ou le widget : on ouvre son réglage ici.
+  const demandee = lire('carte.sequence') || new URLSearchParams(location.search).get('sequence');
+  if (demandee) { try { localStorage.removeItem('taches.carte.sequence'); } catch { /* rien */ } ouvrirSequences(demandee); }
 }
 
 let minuteurCharger;
@@ -108,9 +112,9 @@ function chargerBientot() { clearTimeout(minuteurCharger); minuteurCharger = set
 async function charger() {
   // Pas de redessin pendant qu'on glisse ou qu'on écrit : on recharge juste après.
   if (glisse || ecrivainOuvert || popOuvert()) { chargerBientot(); return; }
-  const [items, cats, liens, lignes, liensNotes, typesLiens] = await Promise.all([
+  const [items, cats, liens, lignes, liensNotes, typesLiens, seqs, seqFaites] = await Promise.all([
     sb.from('items')
-      .select('id, texte_brut, titre, details, type, categorie_id, horizon, etat, projet, groupe, ordre, echeance, echeance_heure, cree_le, parent_id, priorite_jour, priorite_rang, priorite_raison, special')
+      .select('id, texte_brut, titre, details, type, categorie_id, horizon, etat, projet, groupe, ordre, echeance, echeance_heure, cree_le, parent_id, priorite_jour, priorite_rang, priorite_raison, special, sequence_id, sequence_rang, sequence_jour')
       .in('etat', ['a_trier', 'a_faire', 'en_cours'])
       .order('ordre', { ascending: true, nullsFirst: false })
       .order('cree_le', { ascending: true }),
@@ -119,6 +123,8 @@ async function charger() {
     sb.from('checklist').select('id, item_id, texte, coche, ordre, cree_le').order('ordre').order('cree_le'),
     sb.from('liens').select('id, de, vers, cote_de, cote_vers, type_id, libelle, cree_le').order('cree_le'),
     sb.from('types_liens').select('id, code, nom, libelle, trait, fleche, couleur, epaisseur, predefini, ordre').order('ordre').order('cree_le'),
+    sb.from('sequences').select('*').eq('archivee', false).order('ordre').order('cree_le'),
+    sb.from('items').select('id, titre, texte_brut, sequence_id, sequence_rang, sequence_jour, fait_le').not('sequence_id', 'is', null).eq('etat', 'fait').order('fait_le'),
   ]);
   const err = items.error || cats.error || liens.error || lignes.error;
   if (err) { toast('Impossible de charger : ' + err.message); return; }
@@ -128,12 +134,15 @@ async function charger() {
   // Liens dessinés : une erreur ici n'empêche pas d'afficher la carte.
   etat.liensNotes = liensNotes.data || [];
   etat.typesLiens = typesLiens.data || [];
+  etat.sequences = seqs.data || [];
+  etat.sequencesFaites = seqFaites.data || [];
   etat.checklist = new Map();
   for (const l of lignes.data) {
     if (!etat.checklist.has(l.item_id)) etat.checklist.set(l.item_id, []);
     etat.checklist.get(l.item_id).push(l);
   }
   dessiner();
+  dessinerSequences();
   const ouvert = $('#apercu').dataset.id;
   if (ouvert && !$('#apercu').hidden) { if (trouver(ouvert)) montrerApercu(trouver(ouvert)); else fermerApercu(); }
 }
@@ -1145,7 +1154,7 @@ document.addEventListener('touchmove', (e) => { if (glisse?.actif && glisse.type
 
 document.addEventListener('pointerdown', (e) => {
   if (glisse || pince || ecrivainOuvert || (e.pointerType === 'mouse' && e.button !== 0)) return;
-  if (e.target.closest('.carte-haut, .apercu, .toast, .pop-lien, .prise, button, input, a')) return;
+  if (e.target.closest('.carte-haut, .apercu, .sequences-panneau, .toast, .pop-lien, .prise, button, input, a')) return;
   const base = { x0: e.clientX, y0: e.clientY, actif: false, id: e.pointerId };
   if (etat.mode === 'notes') {
     if (!e.target.closest('#vue-carte-notes')) return;
@@ -1493,6 +1502,7 @@ function colonnes() {
 /** Où tombe une tâche sur la frise : d'après son échéance si elle en a une, sinon d'après son horizon. */
 function colonneDe(i) {
   if (i.etat === 'a_trier') return 'a_trier';
+  if (i.sequence_id && etat.planSeq?.has(i.id)) return colonneDeDate(etat.planSeq.get(i.id));
   const auj = aujourdhui();
   if (i.priorite_jour === auj) return 'auj';
   if (i.echeance) {
@@ -1531,7 +1541,12 @@ function htmlTache(t, col) {
   ];
   const plus = enfants.length + lignes.length - liste.length;
   const extrait = !liste.length && texteDe(t) ? texteSimple(texteDe(t)).slice(0, 160) : '';
-  return `<article class="tache-carte${t.etat === 'a_trier' ? ' brute' : ''}${t.priorite_jour === auj ? ' prioritaire' : ''}" data-carte-id="${t.id}" tabindex="0">
+  const seq = t.sequence_id && sequence(t.sequence_id);
+  if (seq) {
+    const d = etat.planSeq?.get(t.id);
+    tags.unshift(`<span class="tag seq-date">${t.sequence_rang ?? ''}${d ? ' · ' + (d === auj ? 'aujourd\'hui' : dateJour(d)) : seq.en_pause ? ' · en pause' : ''}</span>`);
+  }
+  return `<article class="tache-carte${t.etat === 'a_trier' ? ' brute' : ''}${t.priorite_jour === auj ? ' prioritaire' : ''}${seq ? ' seq' : ''}" data-carte-id="${t.id}" tabindex="0"${seq ? ` style="--seq:${echap(seq.couleur)}"` : ''}>
     <div class="ligne-titre">
       ${t.etat === 'a_trier' ? '' : `<button type="button" class="case" data-fait="${t.id}" aria-label="Marquer comme fait" title="Fait"></button>`}
       <h4>${parent ? `<span class="contexte">${echap(libelle(parent))} ›</span> ` : ''}${echap(libelle(t))}</h4>
@@ -1544,8 +1559,11 @@ function htmlTache(t, col) {
 }
 
 function dessinerFrise() {
+  calculerPlans();
   const cols = colonnes();
-  const taches = etat.items.filter((i) => TYPES_TACHE.includes(i.type));
+  const toutes = etat.items.filter((i) => TYPES_TACHE.includes(i.type));
+  // Les tâches d'une séquence ont leur propre ligne (en haut), pas celle de leur catégorie.
+  const taches = toutes.filter((i) => !i.sequence_id);
   // Une sous-tâche n'a sa propre carte que si elle est plus urgente que sa tâche (sinon elle est dans la carte de sa tâche).
   const visibles = taches.filter((t) => {
     const p = t.parent_id && trouver(t.parent_id);
@@ -1566,7 +1584,18 @@ function dessinerFrise() {
   frise.style.setProperty('--cols', colsAffichees.length);
   let html = '<div class="coin"></div>';
   html += colsAffichees.map((c) => `<div class="tete-col col-${c.cle}"><strong>${c.nom}</strong><span>${echap(c.sous)}</span>
-    <span class="compte">${visibles.filter((t) => colonneDe(t) === c.cle).length || ''}</span></div>`).join('');
+    <span class="compte">${[...visibles, ...toutes.filter((t) => t.sequence_id && sequence(t.sequence_id))].filter((t) => colonneDe(t) === c.cle).length || ''}</span></div>`).join('');
+  for (const s of etat.sequences) {
+    const dans = toutes.filter((t) => t.sequence_id === s.id && t.etat !== 'a_trier');
+    if (!dans.length) continue;
+    const faites = etat.sequencesFaites.filter((f) => f.sequence_id === s.id).length;
+    html += `<button type="button" class="tete-ligne tete-seq" style="--teinte:${echap(s.couleur)}" data-seq-ouvrir="${s.id}" title="Régler la séquence">
+      <span>${echap(s.nom)}</span><span class="compte">${faites}/${faites + dans.length} · ${s.en_pause ? 'en pause' : `${s.par_jour}/jour · ${joursCourts(s.jours)}`}</span></button>`;
+    html += colsAffichees.map((c) => {
+      const ici = dans.filter((t) => colonneDe(t) === c.cle).sort((a, b) => (a.sequence_rang ?? 0) - (b.sequence_rang ?? 0));
+      return `<div class="case-frise ligne-seq col-${c.cle}" style="--seq:${echap(s.couleur)}" data-col="${c.cle}" data-seq="${s.id}">${ici.map((t) => htmlTache(t, c.cle)).join('')}</div>`;
+    }).join('');
+  }
   for (const l of lignesAffichees) {
     const dans = visibles.filter((t) => (t.categorie_id || '') === l.cle);
     html += `<div class="tete-ligne" style="--teinte: var(${l.couleur >= 0 ? '--c' + l.couleur : '--discret'})"><span>${echap(l.nom)}</span><span class="compte">${dans.length || ''}</span></div>`;
@@ -1575,7 +1604,7 @@ function dessinerFrise() {
       return `<div class="case-frise col-${c.cle}" data-col="${c.cle}" data-cat="${l.cle}">${ici.map((t) => htmlTache(t, c.cle)).join('')}</div>`;
     }).join('');
   }
-  if (!taches.length) html = '<div class="carte-vide">Aucune tâche en cours.</div>';
+  if (!toutes.length) html = '<div class="carte-vide">Aucune tâche en cours.</div>';
   frise.innerHTML = html;
   appliquerRecherche();
 }
@@ -1583,6 +1612,14 @@ function dessinerFrise() {
 /** Tâche lâchée dans une autre case : autre colonne (horizon) et/ou autre ligne (catégorie). */
 function deplacerTache(item, cible) {
   const col = cible.dataset.col;
+  // Ligne d'une séquence : on range la tâche dans la séquence, à la place correspondant à la colonne.
+  if (cible.dataset.seq || item.sequence_id) {
+    if (!cible.dataset.seq) { toast('Elle fait partie d\'une séquence : glisse-la dans la ligne de sa séquence, ou retire-la depuis « Séquences ».'); return; }
+    if (item.etat === 'a_trier') { toast('Claude n\'a pas encore rangé cette tâche : attends le prochain tri.'); return; }
+    if (col === 'a_trier' || col === 'retard') { toast('Impossible de la mettre là.'); return; }
+    rangerDansSequence(item, cible.dataset.seq, col);
+    return;
+  }
   const cat = cible.dataset.cat || null;
   const champs = {};
   const messages = [];
@@ -1656,5 +1693,325 @@ document.addEventListener('keydown', (e) => {
 
 // Le panneau Windows demande avant de fermer la fenêtre si tout est enregistré.
 window.__avantFermeture = () => (ecrivainOuvert ? ecrivainOuvert.sauver().then(() => true) : true);
+
+// =====================================================================
+// SÉQUENCES : un plan de travail ordonné, N tâches par jour travaillé
+// (option avancée : réglages ici seulement ; le calcul du jour est fait par Supabase)
+// =====================================================================
+const COULEURS_SEQ = ['#3b7a6b', '#2f6db5', '#b4572e', '#8a4fb3', '#c0392b', '#b8860b', '#2e8b9a', '#6b6b6b'];
+const NOMS_JOURS = ['L', 'M', 'M', 'J', 'V', 'S', 'D'];
+const JOURS_LONGS = ['lun', 'mar', 'mer', 'jeu', 'ven', 'sam', 'dim'];
+etat.sequences = [];
+etat.sequencesFaites = [];
+etat.planSeq = new Map();
+etat.seqOuverte = null; // null = liste des séquences ; sinon l'id de la séquence réglée
+
+function sequence(id) { return etat.sequences.find((s) => s.id === id); }
+function jourIso(iso) { const d = dateDe(iso).getDay(); return d === 0 ? 7 : d; }
+function joursCourts(jours) {
+  const j = [...(jours || [])].sort();
+  if (j.length === 7) return 'tous les jours';
+  if (j.join() === '1,2,3,4,5') return 'lun → ven';
+  return j.map((n) => JOURS_LONGS[n - 1]).join(' ') || 'aucun jour';
+}
+function colonneDeDate(d) {
+  if (!d) return 'un_jour';
+  const j = joursJusqua(d);
+  return j <= 0 ? 'auj' : j <= 7 ? 'semaine' : j <= 31 ? 'mois' : 'plus_tard';
+}
+function tachesDeSequence(id) {
+  return etat.items.filter((i) => i.sequence_id === id && TYPES_TACHE.includes(i.type) && i.etat !== 'a_trier')
+    .sort((a, b) => (!!b.sequence_jour - !!a.sequence_jour) || (a.sequence_rang ?? 1e9) - (b.sequence_rang ?? 1e9));
+}
+
+/** Date prévue de chaque tâche : celles du jour aujourd'hui, puis N par jour travaillé à partir de demain. */
+function planSequence(s) {
+  const plan = new Map();
+  const auj = aujourdhui();
+  const taches = tachesDeSequence(s.id);
+  const reste = [];
+  for (const t of taches) { if (t.sequence_jour) plan.set(t.id, auj); else reste.push(t); }
+  if (s.en_pause || !s.jours?.length) { for (const t of reste) plan.set(t.id, null); return plan; }
+  let d = auj;
+  let k = 0;
+  while (k < reste.length) {
+    d = ajouterJours(d, 1);
+    if (!s.jours.includes(jourIso(d))) continue;
+    for (let n = 0; n < s.par_jour && k < reste.length; n++) plan.set(reste[k++].id, d);
+  }
+  return plan;
+}
+function calculerPlans() {
+  etat.planSeq = new Map();
+  for (const s of etat.sequences) for (const [id, d] of planSequence(s)) etat.planSeq.set(id, d);
+}
+
+/** Range une tâche dans une séquence, à la place qui correspond à la colonne visée (et retire / ajoute « du jour »). */
+async function rangerDansSequence(item, seqId, col) {
+  const s = sequence(seqId);
+  if (!s) return;
+  calculerPlans();
+  const auj = aujourdhui();
+  const autres = tachesDeSequence(seqId).filter((t) => t.id !== item.id);
+  const duJour = autres.filter((t) => t.sequence_jour);
+  const suite = autres.filter((t) => !t.sequence_jour);
+  let ordre;
+  if (col === 'auj') ordre = [...duJour, item, ...suite];
+  else {
+    const rang = RANG_COLONNE[col];
+    let idx = suite.findIndex((t) => RANG_COLONNE[colonneDeDate(etat.planSeq.get(t.id))] >= rang);
+    if (idx < 0) idx = suite.length;
+    ordre = [...duJour, ...suite.slice(0, idx), item, ...suite.slice(idx)];
+  }
+  const entre = item.sequence_id !== seqId;
+  const etaitDuJour = !!item.sequence_jour && !entre;
+  const veutDuJour = col === 'auj';
+  if (entre) {
+    // Nouvelle venue : le déclencheur de la base la sort des horizons (et lui donne un rang provisoire).
+    const r = await sb.from('items').update({ sequence_id: seqId }).eq('id', item.id);
+    if (r.error) { toast('Impossible : ' + r.error.message); return; }
+    await journal(item.id, 'sequence', { sequence_id: item.sequence_id ?? null, horizon: item.horizon ?? null }, { sequence_id: seqId });
+    item.sequence_id = seqId;
+  }
+  await enregistrerOrdre(ordre);
+  if (veutDuJour !== etaitDuJour) {
+    await sb.from('items').update({ sequence_jour: veutDuJour ? auj : null }).eq('id', item.id);
+    await sb.rpc('sequences_actualiser', { p_seq: seqId });
+  }
+  toast(entre ? `Ajoutée à la séquence « ${s.nom} ».` : 'Séquence réordonnée.');
+  charger();
+}
+
+/** Numérote 1..n dans l'ordre donné (seulement les rangs qui changent). */
+async function enregistrerOrdre(ordre) {
+  const maj = [];
+  ordre.forEach((t, n) => {
+    if (t.sequence_rang !== n + 1) { t.sequence_rang = n + 1; maj.push(sb.from('items').update({ sequence_rang: n + 1 }).eq('id', t.id)); }
+  });
+  const res = await Promise.all(maj);
+  const err = res.find((r) => r.error);
+  if (err) toast('Ordre pas enregistré : ' + err.error.message);
+}
+
+// ---------- le panneau « Séquences » ----------
+function ouvrirSequences(id = null) {
+  if (etat.mode !== 'taches') choisirMode('taches');
+  fermerApercu();
+  etat.seqOuverte = id && sequence(id) ? id : null;
+  $('#sequences').hidden = false;
+  dessinerSequences(true);
+}
+function fermerSequences() { $('#sequences').hidden = true; etat.seqOuverte = null; }
+
+function dessinerSequences(force = false) {
+  const p = $('#sequences');
+  if (!p || p.hidden) return;
+  // On ne redessine pas sous les doigts (saisie en cours ou tâche qu'on glisse dans la liste).
+  if (!force && (seqGlisse || (p.contains(document.activeElement) && document.activeElement.matches('input[type=text], input:not([type]), textarea, input[type=time]')))) return;
+  if (etat.seqOuverte && !sequence(etat.seqOuverte)) etat.seqOuverte = null;
+  p.innerHTML = etat.seqOuverte ? htmlReglageSequence(sequence(etat.seqOuverte)) : htmlListeSequences();
+}
+
+function htmlListeSequences() {
+  calculerPlans();
+  const cartes = etat.sequences.map((s) => {
+    const taches = tachesDeSequence(s.id);
+    const faites = etat.sequencesFaites.filter((f) => f.sequence_id === s.id).length;
+    const dates = taches.map((t) => etat.planSeq.get(t.id)).filter(Boolean).sort();
+    const fin = dates.length ? dates[dates.length - 1] : null;
+    return `<button type="button" class="seq-carte" data-seq-choisir="${s.id}" style="--seq:${echap(s.couleur)}">
+      <strong>${echap(s.nom)}</strong>
+      <span>${faites}/${faites + taches.length} faites · ${s.par_jour} par jour · ${joursCourts(s.jours)}</span>
+      <span>${s.en_pause ? 'En pause' : taches.length ? `Fin prévue : ${dateJour(fin)}` : 'Plus rien à faire'}</span>
+    </button>`;
+  }).join('');
+  return `<button type="button" class="fermer-apercu" data-seq-fermer aria-label="Fermer" title="Fermer (Échap)">✕</button>
+    <h2>Séquences</h2>
+    <p class="seq-aide">Un plan de travail : des tâches dans l'ordre, quelques-unes par jour. Celles du jour apparaissent dans ta liste, dans un bloc à part.</p>
+    <div class="seq-cartes">${cartes || '<p class="seq-aide"><em>Aucune séquence pour l\'instant.</em></p>'}</div>
+    <p><button type="button" class="principal" data-seq-nouvelle>＋ Nouvelle séquence</button></p>`;
+}
+
+function htmlReglageSequence(s) {
+  calculerPlans();
+  const auj = aujourdhui();
+  const taches = tachesDeSequence(s.id);
+  const faites = etat.sequencesFaites.filter((f) => f.sequence_id === s.id);
+  const dates = taches.map((t) => etat.planSeq.get(t.id)).filter(Boolean).sort();
+  const fin = dates.length ? dates[dates.length - 1] : null;
+  const existantes = etat.items.filter((i) => i.type === 'tache' && !i.sequence_id && !i.parent_id && i.etat !== 'a_trier')
+    .sort((a, b) => libelle(a).localeCompare(libelle(b), 'fr'));
+  const lignes = taches.map((t, n) => {
+    const d = etat.planSeq.get(t.id);
+    return `<li data-id="${t.id}" class="${t.sequence_jour ? 'du-jour' : ''}">
+      <span class="poignee" title="Glisser pour changer l'ordre" aria-hidden="true">⠿</span>
+      <span class="num">${n + 1}</span>
+      <span class="t">${echap(libelle(t))}</span>
+      <span class="date">${d ? (d === auj ? 'aujourd\'hui' : dateJour(d)) : '—'}</span>
+      <button type="button" class="retirer" data-seq-retirer="${t.id}" title="Retirer de la séquence (elle revient dans « Maintenant »)" aria-label="Retirer">✕</button>
+    </li>`;
+  }).join('');
+  return `<button type="button" class="fermer-apercu" data-seq-fermer aria-label="Fermer" title="Fermer (Échap)">✕</button>
+    <button type="button" class="lien seq-retour" data-seq-retour>‹ Toutes les séquences</button>
+    <input type="text" class="seq-nom" data-seq-champ="nom" value="${echap(s.nom)}" maxlength="80" aria-label="Nom de la séquence" style="--seq:${echap(s.couleur)}">
+    <div class="seq-ligne"><span class="etiquette">Couleur</span><span class="seq-couleurs">${COULEURS_SEQ.map((c) =>
+      `<button type="button" class="pastille-seq${c.toLowerCase() === s.couleur.toLowerCase() ? ' choisie' : ''}" style="background:${c}" data-seq-couleur="${c}" aria-label="Couleur ${c}"></button>`).join('')}</span></div>
+    <div class="seq-ligne"><span class="etiquette">Jours</span><span class="seq-jours">${NOMS_JOURS.map((j, n) =>
+      `<button type="button" aria-pressed="${s.jours.includes(n + 1)}" data-seq-jour="${n + 1}" title="${JOURS_LONGS[n]}">${j}</button>`).join('')}</span></div>
+    <div class="seq-ligne"><span class="etiquette">Par jour</span><span class="seq-n">
+      <button type="button" data-seq-n="-1" aria-label="Moins">−</button><strong>${s.par_jour}</strong><button type="button" data-seq-n="1" aria-label="Plus">+</button></span></div>
+    <div class="seq-ligne"><span class="etiquette">Quand c'est fait</span><span class="seq-mode">
+      <button type="button" aria-pressed="${s.mode === 'limite'}" data-seq-mode="limite">Limite par jour</button>
+      <button type="button" aria-pressed="${s.mode === 'suite'}" data-seq-mode="suite">À la suite</button></span></div>
+    <p class="seq-aide">${s.mode === 'limite'
+      ? `${s.par_jour} tâche${s.par_jour > 1 ? 's' : ''} par jour travaillé, pas plus (un lien « Avancer la suivante » reste possible). Une tâche pas faite reste au programme le jour suivant.`
+      : `Toujours ${s.par_jour} tâche${s.par_jour > 1 ? 's' : ''} à faire : dès qu'une est faite, la suivante arrive (comme une pile).`}</p>
+    <div class="seq-ligne"><label class="seq-case"><input type="checkbox" data-seq-champ="alerte_debut" ${s.alerte_debut ? 'checked' : ''}> Alerte de début</label>
+      <input type="time" data-seq-champ="heure_debut" value="${(s.heure_debut || '09:00').slice(0, 5)}" ${s.alerte_debut ? '' : 'disabled'}></div>
+    <div class="seq-ligne"><label class="seq-case"><input type="checkbox" data-seq-champ="alerte_rappel" ${s.alerte_rappel ? 'checked' : ''}> Rappel si pas fini</label>
+      <input type="time" data-seq-champ="heure_rappel" value="${(s.heure_rappel || '18:00').slice(0, 5)}" ${s.alerte_rappel ? '' : 'disabled'}></div>
+    <div class="seq-ligne"><label class="seq-case"><input type="checkbox" data-seq-champ="en_pause" ${s.en_pause ? 'checked' : ''}> En pause</label></div>
+
+    <h3>Tâches <span class="seq-compte">${taches.length}${fin ? ` · fin prévue ${dateJour(fin)}` : ''}</span></h3>
+    ${taches.length ? `<ol class="seq-taches">${lignes}</ol>` : '<p class="seq-aide"><em>Pas encore de tâches : ajoute-les ci-dessous.</em></p>'}
+    <textarea class="seq-ajout" rows="3" placeholder="Nouvelles tâches, une par ligne…"></textarea>
+    <p class="seq-boutons"><button type="button" class="principal" data-seq-ajouter>Ajouter</button></p>
+    <input type="text" class="seq-existante" list="seq-existantes" placeholder="Ou ajouter une tâche existante…" autocomplete="off">
+    <datalist id="seq-existantes">${existantes.map((i) => `<option value="${echap(libelle(i))}"></option>`).join('')}</datalist>
+    ${faites.length ? `<details class="seq-faites"><summary>✓ ${faites.length} faite${faites.length > 1 ? 's' : ''}</summary>
+      <ul>${faites.map((f) => `<li>${echap(libelle(f))}</li>`).join('')}</ul></details>` : ''}
+    <p class="seq-supprimer"><button type="button" class="lien" data-seq-supprimer>Supprimer la séquence</button></p>`;
+}
+
+async function majSequence(s, champs) {
+  Object.assign(s, champs);
+  dessiner();
+  dessinerSequences(true);
+  const { error } = await sb.from('sequences').update(champs).eq('id', s.id);
+  if (error) { toast('Réglage pas enregistré : ' + error.message); charger(); }
+}
+
+$('#btn-sequences').addEventListener('click', () => ($('#sequences').hidden ? ouvrirSequences() : fermerSequences()));
+
+document.addEventListener('click', async (e) => {
+  const o = e.target.closest('[data-seq-ouvrir]');
+  if (o) { ouvrirSequences(o.dataset.seqOuvrir); return; }
+  const p = e.target.closest('#sequences');
+  if (!p) return;
+  const s = sequence(etat.seqOuverte);
+  const b = (sel) => e.target.closest(sel);
+  if (b('[data-seq-fermer]')) fermerSequences();
+  else if (b('[data-seq-retour]')) { etat.seqOuverte = null; dessinerSequences(true); }
+  else if (b('[data-seq-choisir]')) { etat.seqOuverte = b('[data-seq-choisir]').dataset.seqChoisir; dessinerSequences(true); }
+  else if (b('[data-seq-nouvelle]')) {
+    const couleur = COULEURS_SEQ[etat.sequences.length % COULEURS_SEQ.length];
+    const { data, error } = await sb.from('sequences').insert({ nom: 'Nouvelle séquence', couleur, ordre: etat.sequences.length }).select('*').single();
+    if (error) { toast('Création impossible : ' + error.message); return; }
+    etat.sequences.push(data);
+    etat.seqOuverte = data.id;
+    dessinerSequences(true);
+    const nom = p.querySelector('.seq-nom');
+    nom?.focus(); nom?.select();
+  } else if (!s) return;
+  else if (b('[data-seq-couleur]')) majSequence(s, { couleur: b('[data-seq-couleur]').dataset.seqCouleur });
+  else if (b('[data-seq-jour]')) {
+    const j = Number(b('[data-seq-jour]').dataset.seqJour);
+    majSequence(s, { jours: s.jours.includes(j) ? s.jours.filter((x) => x !== j) : [...s.jours, j].sort() });
+  } else if (b('[data-seq-n]')) {
+    const n = Math.min(20, Math.max(1, s.par_jour + Number(b('[data-seq-n]').dataset.seqN)));
+    if (n !== s.par_jour) majSequence(s, { par_jour: n });
+  } else if (b('[data-seq-mode]')) majSequence(s, { mode: b('[data-seq-mode]').dataset.seqMode });
+  else if (b('[data-seq-retirer]')) {
+    const t = trouver(b('[data-seq-retirer]').dataset.seqRetirer);
+    if (!t) return;
+    const { error } = await sb.from('items').update({ sequence_id: null }).eq('id', t.id);
+    if (error) { toast('Impossible : ' + error.message); return; }
+    await journal(t.id, 'sequence', { sequence_id: s.id }, { sequence_id: null });
+    toast(`« ${libelle(t)} » est revenue dans « Maintenant ».`);
+    charger();
+  } else if (b('[data-seq-ajouter]')) {
+    const zone = p.querySelector('.seq-ajout');
+    const titres = zone.value.split('\n').map((l) => l.trim()).filter(Boolean).slice(0, 100);
+    if (!titres.length) { zone.focus(); return; }
+    const depart = Math.max(0, ...tachesDeSequence(s.id).map((t) => t.sequence_rang ?? 0), ...etat.sequencesFaites.filter((f) => f.sequence_id === s.id).map((f) => f.sequence_rang ?? 0));
+    const lignes = titres.map((t, n) => ({ texte_brut: t, titre: t.slice(0, 200), type: 'tache', etat: 'a_faire', source: 'app', sequence_id: s.id, sequence_rang: depart + n + 1 }));
+    const { error } = await sb.from('items').insert(lignes);
+    if (error) { toast('Ajout impossible : ' + error.message); return; }
+    zone.value = '';
+    toast(titres.length > 1 ? `${titres.length} tâches ajoutées.` : 'Tâche ajoutée.');
+    charger();
+  } else if (b('[data-seq-supprimer]')) {
+    if (!confirm(`Supprimer la séquence « ${s.nom} » ? Ses tâches pas encore faites reviennent dans ta liste normale.`)) return;
+    await majSequence(s, { archivee: true });
+    etat.sequences = etat.sequences.filter((x) => x.id !== s.id);
+    etat.seqOuverte = null;
+    toast('Séquence supprimée. Ses tâches sont revenues dans la liste.');
+    charger();
+  }
+});
+
+document.addEventListener('change', async (e) => {
+  const p = e.target.closest('#sequences');
+  const s = p && sequence(etat.seqOuverte);
+  if (!s) return;
+  const champ = e.target.dataset.seqChamp;
+  if (champ === 'nom') {
+    const nom = e.target.value.trim();
+    if (nom && nom !== s.nom) majSequence(s, { nom: nom.slice(0, 80) }); else e.target.value = s.nom;
+  } else if (['alerte_debut', 'alerte_rappel', 'en_pause'].includes(champ)) majSequence(s, { [champ]: e.target.checked });
+  else if (['heure_debut', 'heure_rappel'].includes(champ) && e.target.value) majSequence(s, { [champ]: e.target.value });
+  else if (e.target.matches('.seq-existante')) {
+    const v = e.target.value.trim().toLowerCase();
+    const t = etat.items.find((i) => i.type === 'tache' && !i.sequence_id && !i.parent_id && libelle(i).toLowerCase() === v);
+    if (!t) return;
+    e.target.value = '';
+    calculerPlans();
+    const dernier = tachesDeSequence(s.id).map((x) => colonneDeDate(etat.planSeq.get(x.id))).pop() || 'semaine';
+    rangerDansSequence(t, s.id, dernier === 'auj' ? 'semaine' : dernier === 'un_jour' ? 'un_jour' : 'plus_tard');
+  }
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && !$('#sequences').hidden && !ecrivainOuvert && !glisse) fermerSequences();
+  if (e.key === 'Enter' && e.target.matches?.('#sequences .seq-nom')) e.target.blur();
+});
+
+// Réordonner dans le panneau : on tire la poignée ⠿ (souris ou doigt).
+let seqGlisse = null;
+document.addEventListener('pointerdown', (e) => {
+  const poignee = e.target.closest('#sequences .poignee');
+  if (!poignee) return;
+  e.preventDefault();
+  const li = poignee.closest('li');
+  li.classList.add('tiree');
+  seqGlisse = { li, id: e.pointerId };
+  poignee.setPointerCapture?.(e.pointerId);
+});
+document.addEventListener('pointermove', (e) => {
+  const g = seqGlisse;
+  if (!g || e.pointerId !== g.id) return;
+  e.preventDefault();
+  const liste = g.li.parentElement;
+  const autres = [...liste.children].filter((x) => x !== g.li);
+  const avant = autres.find((x) => { const r = x.getBoundingClientRect(); return e.clientY < r.top + r.height / 2; });
+  if (avant) { if (g.li.nextElementSibling !== avant) liste.insertBefore(g.li, avant); } else if (liste.lastElementChild !== g.li) liste.append(g.li);
+  [...liste.children].forEach((x, n) => (x.querySelector('.num').textContent = n + 1));
+});
+async function finirSeqGlisse(e) {
+  const g = seqGlisse;
+  if (!g || e.pointerId !== g.id) return;
+  seqGlisse = null;
+  g.li.classList.remove('tiree');
+  const s = sequence(etat.seqOuverte);
+  if (!s) return;
+  const ids = [...g.li.parentElement.children].map((x) => x.dataset.id);
+  const avant = tachesDeSequence(s.id).map((t) => t.id);
+  if (ids.join() === avant.join()) return;
+  // L'ordre des tâches du jour compte aussi : une tâche remontée avant celles du jour ne devient pas « du jour » toute seule.
+  await enregistrerOrdre(ids.map(trouver).filter(Boolean));
+  dessiner();
+  dessinerSequences(true);
+}
+document.addEventListener('pointerup', finirSeqGlisse);
+document.addEventListener('pointercancel', finirSeqGlisse);
 
 demarrer();

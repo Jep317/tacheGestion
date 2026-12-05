@@ -40,6 +40,16 @@ object Supabase {
         val checkTotal: Int = 0,
         val prioriteJour: String? = null,   // date (AAAA-MM-JJ) où Claude l'a choisie parmi les priorités du jour
         val prioriteRang: Int = 0,
+        // Séquence (plan de travail) : seules les tâches « du jour » (sequenceJour) s'affichent, dans leur bloc.
+        val sequenceId: String? = null,
+        val sequenceRang: Int = 0,
+        val sequenceJour: String? = null,
+        val sequenceNom: String? = null,
+        val sequenceCouleur: String? = null,
+        val sequenceOrdre: Int = 0,
+        val seqFaites: Int = 0,            // tâches faites de la séquence / total : « 3/12 »
+        val seqTotal: Int = 0,
+        val seqFaitesAujourdhui: Int = 0,
     ) {
         val libelle: String get() = titre?.takeIf { it.isNotBlank() } ?: texteBrut
     }
@@ -164,7 +174,7 @@ object Supabase {
     // ---------- données ----------
     fun lireListe(ctx: Context): List<Item> {
         val j = jeton(ctx)
-        val chemin = "/rest/v1/items?select=id,texte_brut,titre,details,type,categorie:categories(nom),horizon,etat,theme,projet,groupe,echeance,echeance_heure,recurrence,parent_id,priorite_jour,priorite_rang" +
+        val chemin = "/rest/v1/items?select=id,texte_brut,titre,details,type,categorie:categories(nom),horizon,etat,theme,projet,groupe,echeance,echeance_heure,recurrence,parent_id,priorite_jour,priorite_rang,sequence_id,sequence_rang,sequence_jour" +
             "&etat=in.(a_trier,a_faire,en_cours)&special=is.null&order=ordre.asc.nullslast,cree_le.asc"
         val liste = JSONArray(requete("GET", chemin, null, j))
         // Sous-tâches (faites comprises) et checklists, pour afficher « 2/5 » et « ☑ 2/4 ».
@@ -202,6 +212,40 @@ object Supabase {
             o.put("_sous_faites", faites[id] ?: 0).put("_sous_total", total[id] ?: 0)
             o.put("_check_cochees", cochees[id] ?: 0).put("_check_total", lignesTotal[id] ?: 0)
         }
+        // Séquences : nom, couleur et progression, recopiés sur leurs tâches (facultatif si la table manque).
+        try {
+            val seqs = JSONArray(requete("GET", "/rest/v1/sequences?select=id,nom,couleur&archivee=eq.false&order=ordre.asc,cree_le.asc", null, j))
+            val faitesSeq = JSONArray(requete("GET", "/rest/v1/items?select=sequence_id,fait_le&sequence_id=not.is.null&etat=eq.fait", null, j))
+            val jour = java.time.LocalDate.now(java.time.ZoneId.of("Europe/Paris"))
+            val nbFaites = HashMap<String, Int>(); val nbAuj = HashMap<String, Int>(); val nbOuv = HashMap<String, Int>()
+            for (n in 0 until faitesSeq.length()) {
+                val o = faitesSeq.getJSONObject(n)
+                val sid = o.getString("sequence_id")
+                nbFaites[sid] = (nbFaites[sid] ?: 0) + 1
+                val le = o.optString("fait_le")
+                val dateFait = try { java.time.OffsetDateTime.parse(le).atZoneSameInstant(java.time.ZoneId.of("Europe/Paris")).toLocalDate() } catch (_: Exception) { null }
+                if (dateFait == jour) nbAuj[sid] = (nbAuj[sid] ?: 0) + 1
+            }
+            for (n in 0 until liste.length()) liste.getJSONObject(n).let { o -> if (!o.isNull("sequence_id")) o.getString("sequence_id").let { nbOuv[it] = (nbOuv[it] ?: 0) + 1 } }
+            val infos = HashMap<String, JSONObject>()
+            for (n in 0 until seqs.length()) seqs.getJSONObject(n).let { infos[it.getString("id")] = it.put("_ordre", n) }
+            for (n in 0 until liste.length()) {
+                val o = liste.getJSONObject(n)
+                if (o.isNull("sequence_id")) continue
+                val sid = o.getString("sequence_id")
+                val info = infos[sid] ?: continue
+                o.put("_seq_nom", info.optString("nom")).put("_seq_couleur", info.optString("couleur")).put("_seq_ordre", info.optInt("_ordre"))
+                    .put("_seq_faites", nbFaites[sid] ?: 0).put("_seq_total", (nbFaites[sid] ?: 0) + (nbOuv[sid] ?: 0)).put("_seq_auj", nbAuj[sid] ?: 0)
+            }
+            // Séquence finie pour aujourd'hui : une ligne témoin, pour afficher « Tout est fait ».
+            for ((sid, info) in infos) {
+                if ((nbAuj[sid] ?: 0) == 0) continue
+                val resteDuJour = (0 until liste.length()).any { liste.getJSONObject(it).let { o -> o.optString("sequence_id") == sid && !o.isNull("sequence_jour") } }
+                if (!resteDuJour) liste.put(JSONObject().put("id", "seq:$sid").put("texte_brut", "").put("type", "sequence_fini").put("etat", "fait")
+                    .put("sequence_id", sid).put("_seq_nom", info.optString("nom")).put("_seq_couleur", info.optString("couleur")).put("_seq_ordre", info.optInt("_ordre"))
+                    .put("_seq_faites", nbFaites[sid] ?: 0).put("_seq_total", (nbFaites[sid] ?: 0) + (nbOuv[sid] ?: 0)).put("_seq_auj", nbAuj[sid] ?: 0))
+            }
+        } catch (_: Exception) {}
         // Liste de courses : nombre d'articles restant à acheter, pour la ligne « 🛒 Courses » du widget.
         try {
             val c = JSONArray(requete("GET", "/rest/v1/items?select=id&special=eq.courses", null, j))
@@ -247,6 +291,15 @@ object Supabase {
                 checkTotal = o.optInt("_check_total"),
                 prioriteJour = o.chaine("priorite_jour"),
                 prioriteRang = o.optInt("priorite_rang", 0),
+                sequenceId = o.chaine("sequence_id"),
+                sequenceRang = o.optInt("sequence_rang", 0),
+                sequenceJour = o.chaine("sequence_jour"),
+                sequenceNom = o.chaine("_seq_nom"),
+                sequenceCouleur = o.chaine("_seq_couleur"),
+                sequenceOrdre = o.optInt("_seq_ordre", 0),
+                seqFaites = o.optInt("_seq_faites"),
+                seqTotal = o.optInt("_seq_total"),
+                seqFaitesAujourdhui = o.optInt("_seq_auj"),
             )
         }
     }

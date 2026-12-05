@@ -103,6 +103,7 @@ function afficherSelonSession(session) {
     abonnement = sb.channel('items')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'items' }, chargerBientot)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'categories' }, chargerBientot)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'sequences' }, chargerBientot)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'rappels' }, chargerBientot)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'checklist' }, chargerBientot)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'propositions' }, chargerBientot)
@@ -154,9 +155,9 @@ function chargerBientot() { clearTimeout(minuteurCharger); minuteurCharger = set
 async function charger() {
   // Pendant un glisser-déposer, on ne redessine pas la liste sous le doigt : on recharge au lâcher.
   if (glisse) { glisse.recharger = true; return; }
-  const [items, cats, liens, lignes, props, articles, rappels, questions, reglagesAgenda, evenements] = await Promise.all([
+  const [items, cats, liens, lignes, props, articles, rappels, questions, reglagesAgenda, evenements, seqs, seqFaites] = await Promise.all([
     sb.from('items')
-      .select('id, texte_brut, titre, details, type, categorie_id, horizon, etat, theme, projet, groupe, ordre, echeance, echeance_heure, recurrence, cree_le, parent_id, priorite_jour, priorite_rang, priorite_raison, special, agenda')
+      .select('id, texte_brut, titre, details, type, categorie_id, horizon, etat, theme, projet, groupe, ordre, echeance, echeance_heure, recurrence, cree_le, parent_id, priorite_jour, priorite_rang, priorite_raison, special, agenda, sequence_id, sequence_rang, sequence_jour')
       .in('etat', ['a_trier', 'a_faire', 'en_cours'])
       .order('ordre', { ascending: true, nullsFirst: false })
       .order('cree_le', { ascending: true }),
@@ -172,6 +173,8 @@ async function charger() {
     sb.from('agenda_reglages').select('*').maybeSingle(),
     sb.from('agenda_evenements').select('event_id, titre, jour, heure').eq('statut', 'propose')
       .gte('jour', aujourdhui()).order('jour').order('heure', { nullsFirst: true }),
+    sb.from('sequences').select('id, nom, couleur, jours, par_jour, mode, en_pause').eq('archivee', false).order('ordre').order('cree_le'),
+    sb.from('items').select('id, sequence_id, sequence_jour, fait_le').not('sequence_id', 'is', null).eq('etat', 'fait'),
   ]);
   const error = items.error || cats.error || liens.error || lignes.error || rappels.error;
   if (error) { toast('Impossible de charger la liste : ' + error.message); return; }
@@ -181,6 +184,9 @@ async function charger() {
   etat.articles = articles.data || [];
   etat.categories = cats.data;
   etat.rappels = rappels.data;
+  // Séquences : facultatives (si la table manque, la liste s'affiche quand même).
+  etat.sequences = seqs.data || [];
+  etat.sequencesFaites = seqFaites.data || [];
   planifierNotifications();
   etat.liens = liens.data;
   etat.checklist = new Map();
@@ -1072,6 +1078,49 @@ function blocAujourdhui() {
   </section>`;
 }
 
+// ---------- séquences : les tâches du jour de chaque plan de travail ----------
+// Le calcul (quelles tâches sont « du jour ») est fait par Supabase (sequences_actualiser).
+function blocSequences() {
+  const jour = aujourdhui();
+  let html = '';
+  for (const s of etat.sequences || []) {
+    const ouvertes = etat.items.filter((i) => i.sequence_id === s.id && (i.etat === 'a_faire' || i.etat === 'en_cours'));
+    const duJour = ouvertes.filter((i) => i.sequence_jour).sort((a, b) => (a.sequence_rang ?? 0) - (b.sequence_rang ?? 0));
+    const faites = (etat.sequencesFaites || []).filter((f) => f.sequence_id === s.id);
+    const faitesAujourdhui = faites.filter((f) => f.fait_le && new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Paris' }).format(new Date(f.fait_le)) === jour);
+    if (!duJour.length && !faitesAujourdhui.length) continue;
+    const total = ouvertes.length + faites.length;
+    const suivante = ouvertes.filter((i) => !i.sequence_jour).sort((a, b) => (a.sequence_rang ?? 0) - (b.sequence_rang ?? 0))[0];
+    const avancer = suivante && s.mode === 'limite' && !duJour.length
+      ? `<button type="button" class="lien" data-seq-avancer="${suivante.id}">Avancer la suivante</button>` : '';
+    html += `<section class="sequence-jour" style="--seq:${echap(s.couleur || '#3b7a6b')}">
+      <h2><button type="button" class="seq-titre" data-seq-ouvrir="${s.id}" title="Régler la séquence">Séquence · ${echap(s.nom)}</button>
+        <span class="seq-prog">${faites.length}/${total} · ${duJour.length + faitesAujourdhui.length} aujourd'hui</span></h2>
+      ${duJour.length ? `<ul class="items">${duJour.map((i) => carte(i, { arbre: true })).join('')}</ul>`
+        : `<p class="seq-fini">✓ Tout est fait pour aujourd'hui. ${avancer}</p>`}
+    </section>`;
+  }
+  return html;
+}
+
+/** Ouvre le réglage d'une séquence dans la Carte (vue Tâches). */
+function ouvrirSequence(id) {
+  try { localStorage.setItem('taches.carte.sequence', id); } catch { /* stockage indisponible */ }
+  if (PANNEAU) window.open('taches://ecrire/ca47e000-0000-0000-0000-000000000000');
+  else window.open('carte.html?mode=taches', 'carte-taches');
+}
+
+document.addEventListener('click', async (e) => {
+  const o = e.target.closest('[data-seq-ouvrir]');
+  if (o) { ouvrirSequence(o.dataset.seqOuvrir); return; }
+  const a = e.target.closest('[data-seq-avancer]');
+  if (!a) return;
+  a.disabled = true;
+  const { error } = await sb.from('items').update({ sequence_jour: aujourdhui() }).eq('id', a.dataset.seqAvancer);
+  if (error) toast('Impossible : ' + error.message);
+  await charger();
+});
+
 // ---------- questions simples de Claude ----------
 // Quand Claude hésite (« ça va dans quelle tâche ? »), il range l'élément à part et pose la question ici.
 function blocQuestions() {
@@ -1230,7 +1279,7 @@ function afficher() {
   for (const h of HORIZONS) {
     html += section(h.cle, h.nom, liste.filter((i) => i.etat !== 'a_trier' && i.horizon === h.cle && TYPES_LISTE.includes(i.type) && visibleSeule(i, visibles)), h.ouvert);
   }
-  html = blocQuestions() + blocEvenements() + bandeauRevue() + blocAujourdhui() + html;
+  html = blocQuestions() + blocEvenements() + bandeauRevue() + blocAujourdhui() + blocSequences() + html;
   if (BUREAU) {
     const maintenant = new Date();
     html = `<div class="date-bureau">${maintenant.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' })}</div>` + html;
