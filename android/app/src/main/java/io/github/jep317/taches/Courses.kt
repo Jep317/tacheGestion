@@ -9,6 +9,7 @@ import android.os.Handler
 import android.os.Looper
 import android.speech.RecognizerIntent
 import android.view.View
+import android.view.WindowManager
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.widget.ArrayAdapter
@@ -16,6 +17,8 @@ import android.widget.AutoCompleteTextView
 import android.widget.BaseAdapter
 import android.widget.Button
 import android.widget.CheckBox
+import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.ListView
@@ -25,6 +28,7 @@ import kotlin.concurrent.thread
 
 // ---------- Liste de courses : ajout rapide (texte, dictée, suggestions), un appui = acheté ----------
 // La liste est la tâche spéciale « 🛒 Courses » ; ses articles sont les lignes de sa checklist.
+// Appui long sur un article : le corriger (ou le retirer).
 // Un article coché disparaît au bout de quelques secondes (le temps de se rattraper en le décochant).
 class CoursesActivity : Activity() {
     companion object {
@@ -158,6 +162,59 @@ class CoursesActivity : Activity() {
         }
     }
 
+    /** Appui long : fenêtre pour corriger le nom de l'article, ou le retirer de la liste. */
+    private fun modifier(a: Supabase.Article) {
+        val champ = EditText(this).apply {
+            setText(a.texte)
+            setSelection(a.texte.length)
+            setSingleLine(true)
+            imeOptions = EditorInfo.IME_ACTION_DONE
+        }
+        val boite = FrameLayout(this).apply {
+            val m = (20 * resources.displayMetrics.density).toInt()
+            setPadding(m, m / 2, m, 0)
+            addView(champ)
+        }
+        val d = android.app.AlertDialog.Builder(this)
+            .setTitle("Modifier l'article")
+            .setView(boite)
+            .setNegativeButton("Annuler", null)
+            .setNeutralButton("Retirer") { _, _ -> retirer(a) }
+            .setPositiveButton("Enregistrer") { _, _ -> renommer(a, champ.text.toString()) }
+            .create()
+        champ.setOnEditorActionListener { _, action, _ ->
+            if (action == EditorInfo.IME_ACTION_DONE) { renommer(a, champ.text.toString()); d.dismiss(); true } else false
+        }
+        d.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE)
+        d.show()
+        champ.requestFocus()
+    }
+
+    private fun renommer(a: Supabase.Article, brut: String) {
+        val texte = brut.trim().take(200)
+        if (texte.isEmpty() || texte == a.texte) return
+        val avant = a.texte
+        a.texte = texte
+        afficher()
+        enFond({ Supabase.renommerArticle(this, a.id, texte) }) { erreur ->
+            if (erreur != null) {
+                a.texte = avant
+                Toast.makeText(this, "Modification impossible : " + (erreur.message ?: "erreur"), Toast.LENGTH_LONG).show()
+            }
+            charger()
+        }
+    }
+
+    private fun retirer(a: Supabase.Article) {
+        articles = articles.filter { it.id != a.id }
+        effacements.remove(a.id)?.let { principal.removeCallbacks(it) }
+        afficher()
+        enFond({ Supabase.supprimerArticle(this, a.id) }) { erreur ->
+            if (erreur != null) Toast.makeText(this, "Suppression impossible : " + (erreur.message ?: "erreur"), Toast.LENGTH_LONG).show()
+            charger()
+        }
+    }
+
     private fun programmerEffacement(a: Supabase.Article) {
         if (effacements.containsKey(a.id)) return
         val r = Runnable {
@@ -203,6 +260,7 @@ class CoursesActivity : Activity() {
             v.paintFlags = if (a.coche) v.paintFlags or Paint.STRIKE_THRU_TEXT_FLAG else v.paintFlags and Paint.STRIKE_THRU_TEXT_FLAG.inv()
             v.alpha = if (a.coche) 0.55f else 1f
             v.setOnClickListener { basculer(a) }
+            v.setOnLongClickListener { modifier(a); true }
             return v
         }
     }

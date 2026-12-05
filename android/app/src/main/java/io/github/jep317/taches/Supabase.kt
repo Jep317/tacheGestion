@@ -309,7 +309,7 @@ object Supabase {
     }
 
     // ---------- liste de courses (tâche spéciale ; ses articles sont les lignes de sa checklist) ----------
-    class Article(val id: String, val texte: String, var coche: Boolean, val ordre: Int = 0)
+    class Article(val id: String, var texte: String, var coche: Boolean, val ordre: Int = 0)
 
     /** Identifiant de la tâche « 🛒 Courses ». */
     fun idCourses(ctx: Context): String {
@@ -337,6 +337,16 @@ object Supabase {
 
     fun cocherArticle(ctx: Context, id: String, coche: Boolean) {
         requete("PATCH", "/rest/v1/checklist?id=eq.$id", JSONObject().put("coche", coche).toString(), jeton(ctx), "return=minimal")
+    }
+
+    /** Corrige le nom d'un article. */
+    fun renommerArticle(ctx: Context, id: String, texte: String) {
+        requete("PATCH", "/rest/v1/checklist?id=eq.$id", JSONObject().put("texte", texte).toString(), jeton(ctx), "return=minimal")
+    }
+
+    /** Retire un article de la liste, coché ou non. */
+    fun supprimerArticle(ctx: Context, id: String) {
+        requete("DELETE", "/rest/v1/checklist?id=eq.$id", null, jeton(ctx), "return=minimal")
     }
 
     /** Efface un article acheté (seulement s'il est toujours coché). */

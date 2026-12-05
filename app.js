@@ -497,15 +497,54 @@ async function ajouterArticles(texte, vocal = false) {
 function afficherCourses() {
   const lignes = articlesCourses();
   const restants = lignes.filter((l) => !l.coche).length;
+  if (articleEdite && !lignes.some((l) => l.id === articleEdite)) articleEdite = null;
   $('#liste-courses').innerHTML = lignes.length
-    ? lignes.map((l) => `<li class="${l.coche ? 'coche' : ''}"><label>
+    ? lignes.map((l) => l.id === articleEdite
+      ? `<li class="edition"><form data-article-form="${l.id}">
+          <input data-garder="article-${l.id}" data-article-champ="${l.id}" value="${echap(l.texte)}" maxlength="200" autocomplete="off" enterkeyhint="done" aria-label="Nom de l'article">
+          <button type="submit" class="mini" aria-label="Enregistrer" title="Enregistrer (Entrée)">✓</button>
+          <button type="button" class="mini" data-article-annuler aria-label="Annuler" title="Annuler (Échap)">✕</button>
+          <button type="button" class="mini" data-article-retirer="${l.id}" aria-label="Retirer de la liste" title="Retirer de la liste">🗑</button>
+        </form></li>`
+      : `<li class="${l.coche ? 'coche' : ''}"><label>
         <input type="checkbox" data-check-coche="${l.id}" ${l.coche ? 'checked' : ''}>
-        <span>${echap(l.texte)}</span></label></li>`).join('')
+        <span data-article-texte="${l.id}">${echap(l.texte)}</span></label>
+        <button type="button" class="mini article-modifier" data-article-modifier="${l.id}" aria-label="Modifier" title="Modifier (ou appui long sur l'article)">✏️</button></li>`).join('')
     : '<li class="vide">La liste est vide. Ajoute un article en bas.</li>';
   const onglet = document.querySelector('[data-vue="courses"]');
   if (onglet) onglet.textContent = '🛒 Courses' + (restants ? ` ${restants}` : '');
   afficherSuggestions();
   programmerEffacements();
+}
+
+// Modifier un article : ✏️ à droite (au survol sur ordinateur) ou appui long sur l'article (téléphone).
+let articleEdite = null;
+function editerArticle(id) {
+  articleEdite = id;
+  afficherCourses();
+  const c = document.querySelector(`[data-article-champ="${id}"]`);
+  if (c) { c.focus(); c.setSelectionRange(c.value.length, c.value.length); }
+}
+async function enregistrerArticle(id, brut) {
+  const l = articlesCourses().find((x) => x.id === id);
+  articleEdite = null;
+  const texte = (brut || '').trim().slice(0, 200);
+  if (!l || !texte || texte === l.texte) { afficherCourses(); return; }
+  const avant = l.texte;
+  l.texte = texte;
+  afficherCourses();
+  const { error } = await sb.from('checklist').update({ texte }).eq('id', id);
+  if (error) { l.texte = avant; toast('Modification impossible : ' + error.message); }
+  charger();
+}
+async function retirerArticle(id) {
+  articleEdite = null;
+  for (const lignes of etat.checklist.values()) {
+    const n = lignes.findIndex((x) => x.id === id);
+    if (n >= 0) lignes.splice(n, 1);
+  }
+  afficherCourses();
+  await supprimerLigne(id);
 }
 
 /** Articles déjà achetés qui ne sont pas dans la liste, filtrés par ce qu'on tape. */
@@ -1762,22 +1801,54 @@ document.addEventListener('click', (e) => {
   else if (b.dataset.checkPromouvoir) promouvoirLigne(b.dataset.checkPromouvoir);
   else supprimerLignesCochees(b.dataset.checkVider);
 });
-// Appui long sur une ligne de checklist : en faire une sous-tâche.
+// Appui long sur une ligne de checklist : en faire une sous-tâche ; sur un article de courses : le modifier.
 let appuiLong = null;
 document.addEventListener('pointerdown', (e) => {
   const t = e.target.closest('[data-check-texte]');
-  if (!t) return;
-  appuiLong = setTimeout(() => { appuiLong = 'fait'; promouvoirLigne(t.dataset.checkTexte); }, 650);
+  const a = !t && e.target.closest('#liste-courses label');
+  if (!t && !a) return;
+  const id = a && a.querySelector('[data-article-texte]')?.dataset.articleTexte;
+  if (a && !id) return;
+  appuiLong = setTimeout(() => { appuiLong = 'fait'; t ? promouvoirLigne(t.dataset.checkTexte) : editerArticle(id); }, 550);
+});
+// Article de courses en cours de modification : Entrée / ✓ enregistre, Échap / ✕ annule, cliquer ailleurs enregistre.
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-article-modifier], [data-article-annuler], [data-article-retirer]');
+  if (!b) return;
+  e.preventDefault();
+  if (b.dataset.articleModifier) editerArticle(b.dataset.articleModifier);
+  else if (b.dataset.articleRetirer) retirerArticle(b.dataset.articleRetirer);
+  else { articleEdite = null; afficherCourses(); }
+});
+document.addEventListener('submit', (e) => {
+  const f = e.target.closest('[data-article-form]');
+  if (!f) return;
+  e.preventDefault();
+  enregistrerArticle(f.dataset.articleForm, f.querySelector('input').value);
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || !e.target.closest('[data-article-champ]')) return;
+  e.preventDefault();
+  e.stopPropagation();
+  articleEdite = null;
+  afficherCourses();
+}, true);
+document.addEventListener('focusout', (e) => {
+  const c = e.target.closest?.('[data-article-champ]');
+  if (!c) return;
+  // Le focus part vers ✓ / ✕ / 🗑 du même article : ces boutons s'en occupent.
+  if (e.relatedTarget && c.form && c.form.contains(e.relatedTarget)) return;
+  setTimeout(() => { if (c.isConnected && articleEdite === c.dataset.articleChamp) enregistrerArticle(c.dataset.articleChamp, c.value); }, 0);
 });
 ['pointerup', 'pointercancel', 'pointerleave'].forEach((ev) => document.addEventListener(ev, () => {
   if (appuiLong && appuiLong !== 'fait') clearTimeout(appuiLong);
 }, true));
 document.addEventListener('click', (e) => {
   // Après un appui long, le relâchement ne doit pas cocher la ligne.
-  if (appuiLong === 'fait' && e.target.closest('.checklist label')) { e.preventDefault(); }
+  if (appuiLong === 'fait' && e.target.closest('.checklist label, #liste-courses label')) { e.preventDefault(); }
   if (appuiLong === 'fait') appuiLong = null;
 }, true);
-document.addEventListener('contextmenu', (e) => { if (e.target.closest('[data-check-texte]')) e.preventDefault(); });
+document.addEventListener('contextmenu', (e) => { if (e.target.closest('[data-check-texte], #liste-courses label')) e.preventDefault(); });
 
 document.addEventListener('change', (e) => {
   const coche = e.target.closest('[data-check-coche]');
