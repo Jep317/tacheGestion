@@ -34,6 +34,9 @@ const etat = {
   items: [],
   categories: [],
   liens: [],
+  liensNotes: [], // liens dessinés à la main entre notes (table liens)
+  typesLiens: [], // leurs types (table types_liens), « Mentionne » compris pour les [[…]]
+  selection: null, // note choisie (clic) : ses ronds de connexion apparaissent
   checklist: new Map(),
   recherche: '',
   vue: null, // { x, y, s } : déplacement et zoom de la carte des notes
@@ -94,6 +97,8 @@ async function demarrer() {
     .on('postgres_changes', { event: '*', schema: 'public', table: 'items' }, chargerBientot)
     .on('postgres_changes', { event: '*', schema: 'public', table: 'categories' }, chargerBientot)
     .on('postgres_changes', { event: '*', schema: 'public', table: 'checklist' }, chargerBientot)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'liens' }, chargerBientot)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'types_liens' }, chargerBientot)
     .subscribe();
 }
 
@@ -102,8 +107,8 @@ function chargerBientot() { clearTimeout(minuteurCharger); minuteurCharger = set
 
 async function charger() {
   // Pas de redessin pendant qu'on glisse ou qu'on écrit : on recharge juste après.
-  if (glisse || ecrivainOuvert) { chargerBientot(); return; }
-  const [items, cats, liens, lignes] = await Promise.all([
+  if (glisse || ecrivainOuvert || popOuvert()) { chargerBientot(); return; }
+  const [items, cats, liens, lignes, liensNotes, typesLiens] = await Promise.all([
     sb.from('items')
       .select('id, texte_brut, titre, details, type, categorie_id, horizon, etat, projet, groupe, ordre, echeance, echeance_heure, cree_le, parent_id, priorite_jour, priorite_rang, priorite_raison, special')
       .in('etat', ['a_trier', 'a_faire', 'en_cours'])
@@ -112,12 +117,17 @@ async function charger() {
     sb.from('categories').select('id, nom, ordre').order('ordre').order('nom'),
     sb.from('items').select('id, parent_id, etat, type').not('parent_id', 'is', null),
     sb.from('checklist').select('id, item_id, texte, coche, ordre, cree_le').order('ordre').order('cree_le'),
+    sb.from('liens').select('id, de, vers, cote_de, cote_vers, type_id, libelle, cree_le').order('cree_le'),
+    sb.from('types_liens').select('id, code, nom, libelle, trait, fleche, couleur, epaisseur, predefini, ordre').order('ordre').order('cree_le'),
   ]);
   const err = items.error || cats.error || liens.error || lignes.error;
   if (err) { toast('Impossible de charger : ' + err.message); return; }
   etat.items = items.data.filter((i) => !i.special);
   etat.categories = cats.data;
   etat.liens = liens.data;
+  // Liens dessinés : une erreur ici n'empêche pas d'afficher la carte.
+  etat.liensNotes = liensNotes.data || [];
+  etat.typesLiens = typesLiens.data || [];
   etat.checklist = new Map();
   for (const l of lignes.data) {
     if (!etat.checklist.has(l.item_id)) etat.checklist.set(l.item_id, []);
@@ -268,7 +278,8 @@ function htmlNote(n) {
   if (n.type === 'idee') tags.push('<span class="tag">Idée</span>');
   if (n.parent_id) tags.push(`<span class="tag" title="Attachée à une tâche">📎 ${echap(libelle(trouver(n.parent_id)) || 'tâche')}</span>`);
   if (n.details) tags.push(`<span class="lecture">${tempsDeLecture(n.details)} min</span>`);
-  return `<article class="note-carte${n.titre ? '' : ' brute'}" data-carte-id="${n.id}" tabindex="0">
+  return `<article class="note-carte${n.titre ? '' : ' brute'}${etat.selection === n.id ? ' choisie' : ''}" data-carte-id="${n.id}" tabindex="0">
+    ${COTES.map((c) => `<span class="connecteur" data-cote="${c}" title="Glisser vers une autre note pour les relier"></span>`).join('')}
     <button type="button" class="suppr-note" data-supprimer="${n.id}" title="Supprimer la note" aria-label="Supprimer la note">🗑</button>
     ${n.titre ? `<h4>${echap(n.titre)}</h4>` : ''}
     ${extrait ? `<p>${echap(extrait)}${texteDe(n).length > 320 ? '…' : ''}</p>` : n.titre ? '' : `<p>${echap(n.texte_brut || '')}</p>`}
@@ -388,9 +399,30 @@ function dessinerNotes() {
   if (!etat.vue) toutVoir(); else appliquerVue();
 }
 
-// ---------- liens entre notes : de fins traits entre les notes qui se citent ([[Titre]]) ----------
-// Sans aucun lien, rien n'est dessiné. Une note cachée dans un sujet ou un groupe réduit est reliée à son nom
-// (trait en pointillés) ; plusieurs liens qui tombent au même endroit ne font qu'un trait, un peu plus épais.
+// ---------- liens entre notes ----------
+// Deux sortes de liens, dessinés sur la carte :
+// · « Mentionne » : une note en cite une autre dans son texte ([[Titre]]). Fin trait gris ; libellé au survol.
+// · les liens tirés à la main (table liens) : d'un petit rond (haut, bas, gauche, droite) de la note choisie
+//   jusqu'à une autre note, puis on choisit le type dans un petit menu. Chaque type a son trait (plein, tirets,
+//   points), sa flèche, sa couleur et son épaisseur ; on peut créer ses propres types. Le libellé est pré-rempli
+//   par le type et modifiable. Clic sur le trait ou son libellé : changer le libellé, le type, le sens, ou supprimer.
+// Sans aucun lien, rien n'est dessiné. Une note cachée dans un sujet ou un groupe réduit est reliée à son nom (pointillés).
+const COTES = ['haut', 'droite', 'bas', 'gauche'];
+const NORMALE = { haut: { x: 0, y: -1 }, bas: { x: 0, y: 1 }, gauche: { x: -1, y: 0 }, droite: { x: 1, y: 0 } };
+const EPAISSEURS = { 1: 1.3, 2: 2, 3: 3.2 };
+const TRAITS = { plein: '', tirets: '7 5', points: '0.5 5' };
+const COULEURS_LIEN = ['gris', 'vert', 'bleu', 'orange', 'rouge', 'violet'];
+const NOMS_TRAITS = { plein: 'Plein', tirets: 'Tirets', points: 'Points' };
+const NOMS_FLECHES = { fin: 'Flèche vers la note visée', deux: 'Flèche des deux côtés', aucune: 'Sans flèche' };
+const TYPE_SANS = { id: null, nom: 'Lien', libelle: '', trait: 'plein', fleche: 'fin', couleur: 'gris', epaisseur: 1 };
+function typeLien(id) { return etat.typesLiens.find((t) => t.id === id) || TYPE_SANS; }
+function typeMention() {
+  return etat.typesLiens.find((t) => t.code === 'mentionne') || { ...TYPE_SANS, nom: 'Mentionne', libelle: 'mentionne', fleche: 'aucune' };
+}
+function libelleDefaut(t) { return (t.libelle || t.nom || '').trim(); }
+function libelleDe(l) { return (l.libelle ?? '').trim() || libelleDefaut(typeLien(l.type_id)); }
+function court(t, n = 28) { t = (t || 'sans titre').trim(); return t.length > n ? t.slice(0, n - 1) + '…' : t; }
+
 function pairesDeLiens() {
   const notes = etat.items.filter((i) => TYPES_NOTES.includes(i.type));
   const parTitre = new Map();
@@ -410,7 +442,7 @@ function pairesDeLiens() {
 function ancreDe(id) {
   const monde = $('#monde');
   let el = monde.querySelector(`.note-carte[data-carte-id="${id}"], .titres li[data-carte-id="${id}"]`);
-  let cachee = !el || el.tagName === 'LI';
+  const cachee = !el || el.tagName === 'LI';
   if (!el) {
     const n = trouver(id);
     if (!n) return null;
@@ -425,54 +457,492 @@ function ancreDe(id) {
   for (let e = el; e && e !== monde; e = e.offsetParent) { x += e.offsetLeft; y += e.offsetTop; }
   return { el, cachee, x, y, w: el.offsetWidth, h: el.offsetHeight };
 }
-/** Point du bord d'une boîte, dans la direction d'un autre point. */
-function bord(b, vers) {
-  const cx = b.x + b.w / 2; const cy = b.y + b.h / 2;
-  const dx = vers.x - cx; const dy = vers.y - cy;
-  if (!dx && !dy) return { x: cx, y: cy };
-  const k = Math.min(dx ? (b.w / 2 + 4) / Math.abs(dx) : Infinity, dy ? (b.h / 2 + 4) / Math.abs(dy) : Infinity);
-  return { x: cx + dx * k, y: cy + dy * k };
+function centre(b) { return { x: b.x + b.w / 2, y: b.y + b.h / 2 }; }
+function pointCote(b, c) {
+  if (c === 'haut') return { x: b.x + b.w / 2, y: b.y };
+  if (c === 'bas') return { x: b.x + b.w / 2, y: b.y + b.h };
+  if (c === 'gauche') return { x: b.x, y: b.y + b.h / 2 };
+  return { x: b.x + b.w, y: b.y + b.h / 2 };
+}
+/** Le côté d'une boîte tourné vers un point. */
+function coteVers(b, p) {
+  const dx = (p.x - (b.x + b.w / 2)) / Math.max(1, b.w);
+  const dy = (p.y - (b.y + b.h / 2)) / Math.max(1, b.h);
+  return Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'droite' : 'gauche') : (dy > 0 ? 'bas' : 'haut');
+}
+/** Le bord d'une boîte le plus proche d'un point (celui que vise la souris). */
+function coteProche(b, m) {
+  const d = { haut: Math.abs(m.y - b.y), bas: Math.abs(m.y - b.y - b.h), gauche: Math.abs(m.x - b.x), droite: Math.abs(m.x - b.x - b.w) };
+  return Object.keys(d).reduce((a, k) => (d[k] < d[a] ? k : a));
+}
+/** Une courbe qui sort de chaque note perpendiculairement à son côté. */
+function courbe(p, cp, q, cq) {
+  const d = Math.hypot(q.x - p.x, q.y - p.y);
+  const k = Math.min(160, Math.max(28, d * 0.4));
+  const n1 = NORMALE[cp]; const n2 = NORMALE[cq];
+  return { p, q, c1: { x: p.x + n1.x * k, y: p.y + n1.y * k }, c2: { x: q.x + n2.x * k, y: q.y + n2.y * k } };
+}
+const f1 = (n) => n.toFixed(1);
+function cheminDe(c) {
+  return `M${f1(c.p.x)},${f1(c.p.y)} C${f1(c.c1.x)},${f1(c.c1.y)} ${f1(c.c2.x)},${f1(c.c2.y)} ${f1(c.q.x)},${f1(c.q.y)}`;
+}
+function milieu(c) {
+  return { x: (c.p.x + 3 * c.c1.x + 3 * c.c2.x + c.q.x) / 8, y: (c.p.y + 3 * c.c1.y + 3 * c.c2.y + c.q.y) / 8 };
+}
+/** Pointe de flèche (triangle) en `bout`, venant de `depuis`. */
+function pointe(bout, depuis, taille) {
+  let ux = bout.x - depuis.x; let uy = bout.y - depuis.y;
+  const n = Math.hypot(ux, uy) || 1; ux /= n; uy /= n;
+  const bx = bout.x - ux * taille; const by = bout.y - uy * taille;
+  const l = taille * 0.42;
+  return `M${f1(bout.x)},${f1(bout.y)} L${f1(bx - uy * l)},${f1(by + ux * l)} L${f1(bx + uy * l)},${f1(by - ux * l)} Z`;
+}
+/** Le dessin d'un lien : le trait, ses pointes de flèche et une large bande invisible pour le cliquer. */
+function trace(c0, t, o) {
+  const ep = EPAISSEURS[t.epaisseur] || 2;
+  const taille = 7 + ep * 2.2;
+  const c = { ...c0 };
+  let pointes = '';
+  // Le trait s'arrête au pied de la flèche (sinon son bout arrondi dépasse de la pointe).
+  const recule = (bout, ctrl) => {
+    const n = Math.hypot(bout.x - ctrl.x, bout.y - ctrl.y) || 1;
+    const k = (taille * 0.7) / n;
+    return { dx: (ctrl.x - bout.x) * k, dy: (ctrl.y - bout.y) * k };
+  };
+  if (t.fleche !== 'aucune') {
+    pointes += pointe(c0.q, c0.c2, taille);
+    const r = recule(c0.q, c0.c2);
+    c.q = { x: c0.q.x + r.dx, y: c0.q.y + r.dy };
+  }
+  if (t.fleche === 'deux') {
+    pointes += pointe(c0.p, c0.c1, taille);
+    const r = recule(c0.p, c0.c1);
+    c.p = { x: c0.p.x + r.dx, y: c0.p.y + r.dy };
+  }
+  const d = cheminDe(c);
+  const tirets = o.cachee && t.trait === 'plein' ? '4 4' : TRAITS[t.trait] || '';
+  const quoi = o.lien ? `data-lien="${o.lien}"` : `data-mention="${o.paire}"`;
+  return `<g class="trait-lien couleur-${t.couleur}${o.mention ? ' mention' : ''}" ${quoi} data-ids="${o.ids.join(' ')}" style="--ep:${(ep + (o.plus || 0)).toFixed(1)}">
+    <path class="trait" d="${d}"${tirets ? ` stroke-dasharray="${tirets}"` : ''}/>${pointes ? `<path class="pointe" d="${pointes}"/>` : ''}
+    <path class="prise" d="${cheminDe(c0)}"/></g>`;
+}
+function etiquette(m, texte, t, o) {
+  if (!texte) return '';
+  const quoi = o.lien ? `data-lien="${o.lien}"` : `data-mention="${o.paire}"`;
+  return `<button type="button" class="etiquette-lien couleur-${t.couleur}${o.mention ? ' mention' : ''}" ${quoi} data-ids="${o.ids.join(' ')}"
+    style="left:${f1(m.x)}px;top:${f1(m.y)}px" title="${o.lien ? 'Modifier le lien' : 'Lien écrit dans le texte'}">${echap(texte)}</button>`;
 }
 function dessinerLiens() {
   const monde = $('#monde');
-  monde.querySelector('.liens-notes')?.remove();
+  monde.querySelectorAll(':scope > .liens-notes, :scope > .etiquettes-liens').forEach((x) => x.remove());
   if (etat.mode !== 'notes') return;
+  const chemins = [];
+  const etiquettes = [];
+  // 1. « Mentionne » ([[…]]) : plusieurs liens qui tombent au même endroit ne font qu'un trait, un peu plus épais.
+  const tm = typeMention();
   const traits = new Map();
   for (const p of pairesDeLiens()) {
     const a = ancreDe(p.a); const b = ancreDe(p.b);
     if (!a || !b || a.el === b.el || a.el.contains(b.el) || b.el.contains(a.el)) continue;
     const k = [a, b].map((x) => x.x + ',' + x.y).sort().join('|');
     const t = traits.get(k);
-    if (t) { t.n++; t.ids.push(p.a, p.b); } else traits.set(k, { a, b, n: 1, ids: [p.a, p.b] });
+    if (t) { t.n++; t.ids.push(p.a, p.b); } else traits.set(k, { a, b, n: 1, ids: [p.a, p.b], paire: p.a + ' ' + p.b });
   }
-  if (!traits.size) return;
-  const chemins = [...traits.values()].map(({ a, b, n, ids }) => {
-    const ca = { x: a.x + a.w / 2, y: a.y + a.h / 2 }; const cb = { x: b.x + b.w / 2, y: b.y + b.h / 2 };
-    const p = bord(a, cb); const q = bord(b, ca);
-    // Une légère courbe, plus douce qu'un trait droit.
-    const mx = (p.x + q.x) / 2; const my = (p.y + q.y) / 2;
-    const d = Math.hypot(q.x - p.x, q.y - p.y) || 1;
-    const c = { x: mx - ((q.y - p.y) / d) * d * 0.12, y: my + ((q.x - p.x) / d) * d * 0.12 };
-    return `<path d="M${p.x.toFixed(1)},${p.y.toFixed(1)} Q${c.x.toFixed(1)},${c.y.toFixed(1)} ${q.x.toFixed(1)},${q.y.toFixed(1)}"
-      class="${a.cachee || b.cachee ? 'vers-reduit' : ''}" style="--epaisseur:${Math.min(3, 1.2 + (n - 1) * 0.5)}" data-ids="${[...new Set(ids)].join(' ')}"/>`;
-  }).join('');
-  monde.insertAdjacentHTML('beforeend', `<svg class="liens-notes" aria-hidden="true">${chemins}</svg>`);
+  for (const { a, b, n, ids, paire } of traits.values()) {
+    const ca = coteVers(a, centre(b)); const cb = coteVers(b, centre(a));
+    const c = courbe(pointCote(a, ca), ca, pointCote(b, cb), cb);
+    const o = { cachee: a.cachee || b.cachee, ids: [...new Set(ids)], paire, mention: true, plus: Math.min(1.7, (n - 1) * 0.5) };
+    chemins.push(trace(c, tm, o));
+    etiquettes.push(etiquette(milieu(c), libelleDefaut(tm), tm, o));
+  }
+  // 2. Les liens tirés à la main, chacun avec son type, ses côtés et son libellé.
+  for (const l of etat.liensNotes) {
+    const a = ancreDe(l.de); const b = ancreDe(l.vers);
+    if (!a || !b || a.el === b.el || a.el.contains(b.el) || b.el.contains(a.el)) continue;
+    const t = typeLien(l.type_id);
+    const ca = a.cachee || !l.cote_de ? coteVers(a, centre(b)) : l.cote_de;
+    const cb = b.cachee || !l.cote_vers ? coteVers(b, centre(a)) : l.cote_vers;
+    const c = courbe(pointCote(a, ca), ca, pointCote(b, cb), cb);
+    const o = { cachee: a.cachee || b.cachee, ids: [l.de, l.vers], lien: l.id };
+    chemins.push(trace(c, t, o));
+    etiquettes.push(etiquette(milieu(c), libelleDe(l), t, o));
+  }
+  if (!chemins.length) return;
+  monde.insertAdjacentHTML('beforeend', `<svg class="liens-notes" aria-hidden="true">${chemins.join('')}</svg>
+    <div class="etiquettes-liens">${etiquettes.join('')}</div>`);
+  eclairer();
 }
-// Au survol d'une note, ses liens ressortent.
-$('#monde').addEventListener('pointerover', (e) => {
+
+// Au survol d'une note (ou quand elle est choisie), ses liens ressortent ; au survol d'un lien, lui seul.
+let survol = { id: null, lien: null };
+function cleDe(el) { return el.dataset.lien || 'm:' + el.dataset.mention; }
+function eclairer() {
   const svg = $('#monde .liens-notes');
   if (!svg) return;
-  const id = e.target.closest?.('[data-carte-id]')?.dataset.carteId;
-  if (id === svg.dataset.survol) return;
-  svg.dataset.survol = id || '';
+  const ids = new Set([survol.id, etat.selection].filter(Boolean));
   let un = false;
-  for (const p of svg.querySelectorAll('path')) {
-    const lie = !!id && p.dataset.ids.split(' ').includes(id);
-    p.classList.toggle('eclaire', lie);
+  for (const el of $('#monde').querySelectorAll('.trait-lien, .etiquette-lien')) {
+    const lie = (survol.lien && cleDe(el) === survol.lien) || el.dataset.ids.split(' ').some((i) => ids.has(i));
+    el.classList.toggle('eclaire', lie);
     un ||= lie;
   }
   svg.classList.toggle('survol', un);
+  $('#monde .etiquettes-liens')?.classList.toggle('survol', un);
+}
+$('#monde').addEventListener('pointerover', (e) => {
+  const lien = e.target.closest?.('.trait-lien, .etiquette-lien');
+  const s = { id: lien ? null : e.target.closest?.('[data-carte-id]')?.dataset.carteId || null, lien: lien ? cleDe(lien) : null };
+  if (s.id === survol.id && s.lien === survol.lien) return;
+  survol = s;
+  eclairer();
 });
+
+/** Choisir une note (clic) : elle s'entoure, ses ronds de connexion apparaissent et ses liens ressortent. */
+function choisir(id) {
+  etat.selection = id || null;
+  document.querySelectorAll('#monde .note-carte.choisie').forEach((el) => el.classList.remove('choisie'));
+  if (id) document.querySelector(`#monde .note-carte[data-carte-id="${CSS.escape(id)}"]`)?.classList.add('choisie');
+  eclairer();
+}
+
+// ---------- tirer un lien : d'un rond de la note choisie jusqu'à une autre note ----------
+function versMonde(cx, cy) {
+  const r = $('#vue-carte-notes').getBoundingClientRect();
+  return { x: (cx - r.left - etat.vue.x) / etat.vue.s, y: (cy - r.top - etat.vue.y) / etat.vue.s };
+}
+let brouillon = null; // le trait provisoire, gardé pendant que le menu des types est ouvert
+function commencerLien(g) {
+  fermerPop();
+  const b = ancreDe(g.de);
+  if (!b) return;
+  g.depart = pointCote(b, g.cote);
+  brouillon?.remove();
+  $('#monde').insertAdjacentHTML('beforeend', '<svg class="lien-brouillon" aria-hidden="true"><path/></svg>');
+  brouillon = $('#monde .lien-brouillon');
+  document.body.classList.add('lien-en-cours');
+  suivreLien(g, { clientX: g.x0, clientY: g.y0 });
+}
+function suivreLien(g, e) {
+  g.cx = e.clientX; g.cy = e.clientY;
+  const sous = document.elementFromPoint(e.clientX, e.clientY);
+  let cible = sous?.closest('#monde .note-carte, #monde .titres li[data-carte-id]') || null;
+  if (cible && cible.dataset.carteId === g.de) cible = null;
+  const m = versMonde(e.clientX, e.clientY);
+  let fin = m;
+  let coteFin = coteVers({ x: m.x, y: m.y, w: 0, h: 0 }, g.depart);
+  g.vers = null;
+  if (cible) {
+    const b = ancreDe(cible.dataset.carteId);
+    if (cible.classList.contains('note-carte')) {
+      coteFin = sous.closest('.connecteur')?.dataset.cote || coteProche(b, m);
+      g.vers = { id: cible.dataset.carteId, cote: coteFin };
+    } else {
+      coteFin = coteVers(b, g.depart);
+      g.vers = { id: cible.dataset.carteId, cote: null };
+    }
+    fin = pointCote(b, coteFin);
+  }
+  if (g.cible !== cible) {
+    g.cible?.classList.remove('cible-lien');
+    cible?.classList.add('cible-lien');
+    g.cible = cible;
+  }
+  g.cible?.querySelectorAll('.connecteur').forEach((x) => x.classList.toggle('vise', x.dataset.cote === g.vers?.cote));
+  brouillon?.querySelector('path').setAttribute('d', cheminDe(courbe(g.depart, g.cote, fin, coteFin)));
+  brouillon?.classList.toggle('accroche', !!cible);
+}
+function finirLien(g, annule) {
+  document.body.classList.remove('lien-en-cours');
+  g.cible?.classList.remove('cible-lien');
+  g.cible?.querySelectorAll('.vise').forEach((x) => x.classList.remove('vise'));
+  if (annule || !g.vers) { brouillon?.remove(); brouillon = null; return; }
+  const champs = { de: g.de, vers: g.vers.id, cote_de: g.cote, cote_vers: g.vers.cote };
+  const el = ouvrirPop(g.cx, g.cy, { surFermer: () => { brouillon?.remove(); brouillon = null; } });
+  menuTypes(el, champs);
+}
+
+// ---------- la petite fenêtre (menu des types, modifier un lien, créer un type) ----------
+let pop = null; // { el, x, y, surFermer }
+function popOuvert() { return !!pop; }
+function ouvrirPop(x, y, { surFermer } = {}) {
+  fermerPop();
+  const el = document.createElement('div');
+  el.className = 'pop-lien';
+  document.body.append(el);
+  pop = { el, x, y, surFermer };
+  return el;
+}
+/** Remplit la fenêtre et la garde dans l'écran, près du point visé. */
+function remplir(el, html) {
+  el.innerHTML = html;
+  if (!pop || pop.el !== el) return;
+  const w = el.offsetWidth; const h = el.offsetHeight;
+  el.style.left = Math.max(8, Math.min(innerWidth - w - 8, pop.x + 12)) + 'px';
+  el.style.top = Math.max(8, Math.min(innerHeight - h - 8, pop.y + 12)) + 'px';
+}
+function fermerPop() {
+  if (!pop) return;
+  const p = pop;
+  pop = null;
+  p.el.remove();
+  p.surFermer?.();
+}
+document.addEventListener('pointerdown', (e) => { if (pop && !e.target.closest('.pop-lien')) fermerPop(); }, true);
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || glisse) return;
+  if (pop) { fermerPop(); e.preventDefault(); } else if (etat.selection && !ecrivainOuvert) choisir(null);
+});
+
+function apercuType(t, w = 44) {
+  const ep = EPAISSEURS[t.epaisseur] || 2;
+  const taille = 5 + ep * 1.6;
+  const x0 = t.fleche === 'deux' ? 2 + taille * 0.7 : 2;
+  const x1 = t.fleche !== 'aucune' ? w - 2 - taille * 0.7 : w - 2;
+  const tirets = TRAITS[t.trait] || '';
+  let p = '';
+  if (t.fleche !== 'aucune') p += pointe({ x: w - 2, y: 8 }, { x: 0, y: 8 }, taille);
+  if (t.fleche === 'deux') p += pointe({ x: 2, y: 8 }, { x: w, y: 8 }, taille);
+  return `<svg class="apercu-trait couleur-${t.couleur}" width="${w}" height="16" viewBox="0 0 ${w} 16" style="--ep:${ep}" aria-hidden="true">
+    <path class="trait" d="M${f1(x0)},8 L${f1(x1)},8"${tirets ? ` stroke-dasharray="${tirets}"` : ''}/>${p ? `<path class="pointe" d="${p}"/>` : ''}</svg>`;
+}
+function listeTypes(actuel) {
+  const types = etat.typesLiens.filter((t) => t.code !== 'mentionne');
+  return `<div class="types-liens">
+    ${types.map((t) => `<div class="type-ligne">
+      <button type="button" class="type-lien${t.id === actuel ? ' actuel' : ''}" data-type="${t.id}">${apercuType(t)}<span>${echap(t.nom)}</span></button>
+      ${t.predefini ? '' : `<button type="button" class="type-modif" data-modifier-type="${t.id}" title="Modifier ce type" aria-label="Modifier ce type">✎</button>`}
+    </div>`).join('')}
+    ${types.length ? '' : '<p class="pop-aide">Types de liens indisponibles pour l\'instant.</p>'}
+    <button type="button" class="type-nouveau" data-nouveau-type>＋ Nouveau type…</button>
+  </div>`;
+}
+const titreCourt = (id) => echap(court(libelle(trouver(id))));
+
+/** Après avoir tiré un lien : choisir son type. */
+function menuTypes(el, champs) {
+  remplir(el, `<p class="pop-titre">Relier « ${titreCourt(champs.de)} » à « ${titreCourt(champs.vers)} »</p>${listeTypes(null)}`);
+  el.oninput = null; el.onkeydown = null;
+  el.onclick = async (e) => {
+    const b = e.target.closest('[data-type]');
+    if (b) { await creerEtEditer(champs, typeLien(b.dataset.type)); return; }
+    if (e.target.closest('[data-nouveau-type]')) {
+      formType(el, null, (t) => (t ? creerEtEditer(champs, t) : menuTypes(el, champs)));
+      return;
+    }
+    const m = e.target.closest('[data-modifier-type]');
+    if (m) formType(el, typeLien(m.dataset.modifierType), () => menuTypes(el, champs));
+  };
+}
+async function creerEtEditer(champs, t) {
+  const { x, y } = pop || {};
+  fermerPop();
+  const l = await creerLien({ ...champs, type_id: t.id });
+  if (l) editerLien(l.id, x, y, { nouveau: true });
+}
+async function creerLien(champs) {
+  if (etat.liensNotes.some((l) => l.de === champs.de && l.vers === champs.vers && l.type_id === champs.type_id)) {
+    toast('Ces deux notes ont déjà ce lien.');
+    return null;
+  }
+  const tmp = { id: 'tmp-' + Date.now(), libelle: null, cree_le: new Date().toISOString(), ...champs };
+  etat.liensNotes.push(tmp);
+  dessinerLiens();
+  const { data, error } = await sb.from('liens').insert(champs).select('id, de, vers, cote_de, cote_vers, type_id, libelle, cree_le').single();
+  if (error) {
+    etat.liensNotes = etat.liensNotes.filter((l) => l !== tmp);
+    dessinerLiens();
+    toast('Lien impossible : ' + error.message);
+    return null;
+  }
+  Object.assign(tmp, data);
+  dessinerLiens();
+  return tmp;
+}
+async function majLien(l, champs) {
+  const avant = Object.fromEntries(Object.keys(champs).map((k) => [k, l[k] ?? null]));
+  Object.assign(l, champs);
+  dessinerLiens();
+  const { error } = await sb.from('liens').update(champs).eq('id', l.id);
+  if (error) { Object.assign(l, avant); dessinerLiens(); toast('Modification impossible : ' + error.message); }
+}
+async function supprimerLien(l) {
+  fermerPop();
+  etat.liensNotes = etat.liensNotes.filter((k) => k !== l);
+  dessinerLiens();
+  const { error } = await sb.from('liens').delete().eq('id', l.id);
+  if (error) { etat.liensNotes.push(l); dessinerLiens(); toast('Suppression impossible : ' + error.message); return; }
+  toast('Lien supprimé.', {
+    nom: 'Annuler',
+    faire: async () => {
+      const r = await sb.from('liens').insert({ id: l.id, de: l.de, vers: l.vers, cote_de: l.cote_de, cote_vers: l.cote_vers, type_id: l.type_id, libelle: l.libelle });
+      if (r.error) { toast('Annulation impossible : ' + r.error.message); return; }
+      etat.liensNotes.push(l);
+      dessinerLiens();
+    },
+  });
+}
+
+/** Modifier un lien : son libellé (pré-rempli par le type), son type, son sens ; ou le supprimer. */
+function editerLien(id, x, y, { nouveau = false } = {}) {
+  const l = etat.liensNotes.find((k) => k.id === id);
+  if (!l) return;
+  let minuteur = null;
+  let dernier = '';
+  // Libellé vide ou égal à celui du type : on n'enregistre rien (il suivra le type si on le change).
+  const sauver = () => {
+    clearTimeout(minuteur);
+    minuteur = null;
+    const v = dernier.trim();
+    const val = !v || v === libelleDefaut(typeLien(l.type_id)) ? null : v;
+    if (val !== (l.libelle ?? null)) majLien(l, { libelle: val });
+  };
+  const el = ouvrirPop(x, y, { surFermer: () => { if (minuteur) sauver(); } });
+  const vue = () => {
+    const t = typeLien(l.type_id);
+    const sens = t.fleche === 'deux' ? '↔' : t.fleche === 'aucune' ? '—' : '→';
+    remplir(el, `<p class="pop-titre">« ${titreCourt(l.de)} » <span class="sens">${sens}</span> « ${titreCourt(l.vers)} »</p>
+      <label class="pop-champ">Libellé
+        <input type="text" name="libelle-lien" maxlength="80" value="${echap(libelleDe(l))}" placeholder="${echap(libelleDefaut(t))}" autocomplete="off">
+      </label>
+      <p class="pop-sous">Type</p>
+      ${listeTypes(l.type_id)}
+      <div class="pop-actions">
+        <button type="button" data-suppr-lien class="danger">Supprimer</button>
+        <button type="button" data-inverser title="Inverser le sens du lien">⇄ Inverser</button>
+        <button type="button" data-fini class="principal">OK</button>
+      </div>`);
+    const champ = el.querySelector('input');
+    dernier = champ.value;
+    return champ;
+  };
+  const champ = vue();
+  if (nouveau) { champ.focus(); champ.select(); }
+  el.oninput = (e) => {
+    if (e.target.name !== 'libelle-lien') return;
+    dernier = e.target.value;
+    clearTimeout(minuteur);
+    minuteur = setTimeout(sauver, 500);
+  };
+  el.onkeydown = (e) => { if (e.key === 'Enter' && e.target.name === 'libelle-lien') { sauver(); fermerPop(); } };
+  el.onclick = async (e) => {
+    const b = e.target.closest('[data-type]');
+    if (b) {
+      if (minuteur) sauver();
+      // Libellé resté celui du type : il suit le nouveau type.
+      await majLien(l, { type_id: b.dataset.type });
+      vue();
+      return;
+    }
+    if (e.target.closest('[data-nouveau-type]')) {
+      if (minuteur) sauver();
+      formType(el, null, async (t) => { if (t) await majLien(l, { type_id: t.id }); editerLien(id, x, y); });
+      return;
+    }
+    const m = e.target.closest('[data-modifier-type]');
+    if (m) { if (minuteur) sauver(); formType(el, typeLien(m.dataset.modifierType), () => editerLien(id, x, y)); return; }
+    if (e.target.closest('[data-inverser]')) {
+      if (minuteur) sauver();
+      await majLien(l, { de: l.vers, vers: l.de, cote_de: l.cote_vers, cote_vers: l.cote_de });
+      vue();
+      return;
+    }
+    if (e.target.closest('[data-suppr-lien]')) { clearTimeout(minuteur); minuteur = null; supprimerLien(l); return; }
+    if (e.target.closest('[data-fini]')) { if (minuteur) sauver(); fermerPop(); }
+  };
+}
+
+/** Lien écrit dans le texte ([[…]]) : on le montre, il se retire en modifiant la note. */
+function voirMention(paire, x, y) {
+  const [a, b] = paire.split(' ').map(trouver);
+  if (!a || !b) return;
+  const el = ouvrirPop(x, y);
+  remplir(el, `<p class="pop-titre">« ${echap(court(libelle(a)))} » <span class="sens">mentionne</span> « ${echap(court(libelle(b)))} »</p>
+    <p class="pop-aide">Ce lien est écrit dans le texte de la note ([[…]]). Pour le retirer, modifie le texte.</p>
+    <div class="pop-actions"><button type="button" data-ouvrir class="principal">Ouvrir « ${echap(court(libelle(a), 20))} »</button></div>`);
+  el.onclick = (e) => { if (e.target.closest('[data-ouvrir]')) { fermerPop(); ouvrirNote(a); } };
+}
+document.addEventListener('click', (e) => {
+  const cible = e.target.closest('#monde .prise, #monde .etiquette-lien');
+  if (!cible) return;
+  e.stopPropagation();
+  const porteur = cible.closest('[data-lien], [data-mention]');
+  if (!porteur) return;
+  if (porteur.dataset.lien) editerLien(porteur.dataset.lien, e.clientX, e.clientY);
+  else voirMention(porteur.dataset.mention, e.clientX, e.clientY);
+});
+
+/** Créer (ou modifier) son propre type de lien : nom, libellé proposé, trait, flèche, couleur, épaisseur. */
+function formType(el, type, apres) {
+  const v = type ? { ...type } : { nom: '', libelle: '', trait: 'plein', fleche: 'fin', couleur: 'bleu', epaisseur: 2 };
+  let confirmer = false;
+  const choix = (nom, valeurs, rendu, titres = {}) => `<div class="pop-choix" data-groupe="${nom}">
+    ${valeurs.map((x) => `<button type="button" data-val="${x}" class="${String(v[nom]) === String(x) ? 'actuel' : ''}" title="${echap(titres[x] || x)}">${rendu(x)}</button>`).join('')}
+  </div>`;
+  const vue = () => {
+    const nb = type ? etat.liensNotes.filter((l) => l.type_id === type.id).length : 0;
+    remplir(el, `<p class="pop-titre">${type ? 'Modifier le type' : 'Nouveau type de lien'}</p>
+      <label class="pop-champ">Nom <input name="nom" maxlength="40" value="${echap(v.nom)}" placeholder="ex. Inspire" autocomplete="off"></label>
+      <label class="pop-champ">Libellé proposé <input name="libelle" maxlength="60" value="${echap(v.libelle || '')}" placeholder="${echap((v.nom || 'le nom').toLowerCase())}" autocomplete="off"></label>
+      <div class="pop-ligne"><span>Trait</span>${choix('trait', ['plein', 'tirets', 'points'], (x) => apercuType({ ...v, trait: x, fleche: 'aucune' }, 34), NOMS_TRAITS)}</div>
+      <div class="pop-ligne"><span>Flèche</span>${choix('fleche', ['fin', 'deux', 'aucune'], (x) => apercuType({ ...v, fleche: x }, 34), NOMS_FLECHES)}</div>
+      <div class="pop-ligne"><span>Couleur</span>${choix('couleur', COULEURS_LIEN, (x) => `<i class="pastille couleur-${x}"></i>`)}</div>
+      <div class="pop-ligne"><span>Épaisseur</span>${choix('epaisseur', [1, 2, 3], (x) => apercuType({ ...v, epaisseur: x, fleche: 'aucune' }, 34), { 1: 'Fin', 2: 'Moyen', 3: 'Épais' })}</div>
+      <div class="apercu-type">${apercuType(v, 150)}<span>${echap(v.libelle || v.nom || '')}</span></div>
+      <div class="pop-actions">
+        ${type ? `<button type="button" data-suppr-type class="danger">${confirmer ? (nb ? `Supprimer (${nb} lien${nb > 1 ? 's' : ''} sans type)` : 'Vraiment supprimer') : 'Supprimer'}</button>` : ''}
+        <button type="button" data-annuler>Annuler</button>
+        <button type="button" data-enregistrer class="principal">Enregistrer</button>
+      </div>`);
+  };
+  vue();
+  el.querySelector('input[name="nom"]').focus();
+  el.oninput = (e) => {
+    if (!e.target.name) return;
+    v[e.target.name] = e.target.value;
+    const ap = el.querySelector('.apercu-type span');
+    if (ap) ap.textContent = v.libelle || v.nom || '';
+  };
+  el.onkeydown = (e) => { if (e.key === 'Enter' && e.target.matches('input')) el.querySelector('[data-enregistrer]')?.click(); };
+  el.onclick = async (e) => {
+    const c = e.target.closest('[data-val]');
+    if (c) {
+      const g = c.closest('[data-groupe]').dataset.groupe;
+      v[g] = g === 'epaisseur' ? Number(c.dataset.val) : c.dataset.val;
+      vue();
+      return;
+    }
+    if (e.target.closest('[data-annuler]')) { apres(null); return; }
+    if (e.target.closest('[data-suppr-type]')) {
+      if (!confirmer) { confirmer = true; vue(); return; }
+      const { error } = await sb.from('types_liens').delete().eq('id', type.id);
+      if (error) { toast('Suppression impossible : ' + error.message); return; }
+      etat.typesLiens = etat.typesLiens.filter((t) => t.id !== type.id);
+      for (const l of etat.liensNotes) if (l.type_id === type.id) l.type_id = null;
+      dessinerLiens();
+      toast(`Type « ${type.nom} » supprimé.`);
+      apres(null);
+      return;
+    }
+    if (!e.target.closest('[data-enregistrer]')) return;
+    const nom = (v.nom || '').trim();
+    if (!nom) { toast('Donne un nom au type.'); el.querySelector('input[name="nom"]').focus(); return; }
+    if (etat.typesLiens.some((t) => t.id !== type?.id && t.nom.trim().toLowerCase() === nom.toLowerCase())) {
+      toast(`Le type « ${nom} » existe déjà.`);
+      return;
+    }
+    const champs = { nom, libelle: (v.libelle || '').trim() || null, trait: v.trait, fleche: v.fleche, couleur: v.couleur, epaisseur: v.epaisseur };
+    const cols = 'id, code, nom, libelle, trait, fleche, couleur, epaisseur, predefini, ordre';
+    const r = type
+      ? await sb.from('types_liens').update(champs).eq('id', type.id).select(cols).single()
+      : await sb.from('types_liens').insert(champs).select(cols).single();
+    if (r.error) { toast('Enregistrement impossible : ' + r.error.message); return; }
+    const k = etat.typesLiens.findIndex((t) => t.id === r.data.id);
+    if (k >= 0) etat.typesLiens[k] = r.data; else etat.typesLiens.push(r.data);
+    dessinerLiens();
+    toast(type ? `Type « ${nom} » modifié.` : `Type « ${nom} » enregistré.`);
+    apres(r.data);
+  };
+}
 
 /** Écarte les régions qui se chevauchent : celle qu'on vient de changer ne bouge pas,
  *  les autres se décalent juste assez (à droite ou en bas) pour lui laisser la place. */
@@ -675,10 +1145,18 @@ document.addEventListener('touchmove', (e) => { if (glisse?.actif && glisse.type
 
 document.addEventListener('pointerdown', (e) => {
   if (glisse || pince || ecrivainOuvert || (e.pointerType === 'mouse' && e.button !== 0)) return;
-  if (e.target.closest('.carte-haut, .apercu, .toast, button, input, a')) return;
+  if (e.target.closest('.carte-haut, .apercu, .toast, .pop-lien, .prise, button, input, a')) return;
   const base = { x0: e.clientX, y0: e.clientY, actif: false, id: e.pointerId };
   if (etat.mode === 'notes') {
     if (!e.target.closest('#vue-carte-notes')) return;
+    // Un rond de la note choisie : on tire un lien (tout de suite, même au doigt).
+    const rond = e.target.closest('.note-carte .connecteur');
+    if (rond && etat.vue) {
+      e.preventDefault();
+      glisse = { ...base, type: 'lien', actif: true, de: rond.closest('.note-carte').dataset.carteId, cote: rond.dataset.cote };
+      commencerLien(glisse);
+      return;
+    }
     const note = e.target.closest('.note-carte');
     const tete = e.target.closest('.region-nom');
     if (note) glisse = { ...base, type: 'note', el: note, item: trouver(note.dataset.carteId), fixe: note.closest('.a-trier') };
@@ -711,6 +1189,7 @@ document.addEventListener('pointerdown', (e) => {
 document.addEventListener('pointermove', (e) => {
   const g = glisse;
   if (!g || e.pointerId !== g.id) return;
+  if (g.type === 'lien') { suivreLien(g, e); return; }
   const dx = e.clientX - g.x0;
   const dy = e.clientY - g.y0;
   if (g.attente) {
@@ -805,6 +1284,7 @@ function finirGlisse(e, annule = false) {
   const g = glisse;
   if (!g || (e && e.pointerId !== g.id)) return;
   glisse = null;
+  if (g.type === 'lien') { finirLien(g, annule); return; }
   clearTimeout(g.minuteur);
   cancelAnimationFrame(minuteurDefile);
   $('#vue-carte-notes').classList.remove('saisie');
@@ -816,14 +1296,15 @@ function finirGlisse(e, annule = false) {
   if (!g.actif) {
     if (annule) return;
     // Un simple clic.
-    if (g.type === 'note' && g.item) ouvrirNote(g.item);
+    // Note : un clic la choisit (ses ronds de connexion apparaissent), un second clic l'ouvre.
+    if (g.type === 'note' && g.item) { if (etat.selection === g.item.id) ouvrirNote(g.item); else choisir(g.item.id); }
     else if (g.type === 'tache' && g.item) montrerApercu(g.item);
     // Clic sur le nom d'un sujet ou d'un groupe : réduire / agrandir (comme les rubriques du widget).
     else if (g.type === 'region') basculer('r:' + g.el.dataset.region, g.el);
     else if (g.type === 'fond' && g.titre) {
       const z = g.titre.closest('.zone');
       basculer('z:' + z.dataset.region + '>' + z.dataset.zone, z);
-    }
+    } else if (g.type === 'fond') choisir(null);
     return;
   }
   if (annule) { dessiner(); return; }
