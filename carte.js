@@ -254,6 +254,7 @@ function htmlNote(n) {
   if (n.parent_id) tags.push(`<span class="tag" title="Attachée à une tâche">📎 ${echap(libelle(trouver(n.parent_id)) || 'tâche')}</span>`);
   if (n.details) tags.push(`<span class="lecture">${tempsDeLecture(n.details)} min</span>`);
   return `<article class="note-carte${n.titre ? '' : ' brute'}" data-carte-id="${n.id}" tabindex="0">
+    <button type="button" class="suppr-note" data-supprimer="${n.id}" title="Supprimer la note" aria-label="Supprimer la note">🗑</button>
     ${n.titre ? `<h4>${echap(n.titre)}</h4>` : ''}
     ${extrait ? `<p>${echap(extrait)}${texteDe(n).length > 320 ? '…' : ''}</p>` : n.titre ? '' : `<p>${echap(n.texte_brut || '')}</p>`}
     ${tags.length ? `<div class="meta">${tags.join('')}</div>` : ''}
@@ -288,7 +289,8 @@ function dessinerNotes() {
         if (g.cle) reduireSiGrosse(kz, g.notes.length);
         const reduite = g.cle && etat.replies.has(kz);
         return `<div class="zone${g.cle ? '' : ' libre'}${reduite ? ' reduite' : ''}" data-zone="${echap(g.cle)}" data-n="${g.notes.length}" data-nom="${echap(g.nom)}" data-region="${echap(r.cle)}">
-          ${g.nom ? `<h3>${plier(kz, g.nom)}<span class="nom">${echap(g.nom)}</span> <span class="compte">${g.notes.length}</span></h3>` : ''}
+          ${g.nom ? `<h3>${plier(kz, g.nom)}<span class="nom">${echap(g.nom)}</span> <span class="compte">${g.notes.length}</span>
+            <button type="button" class="ajout-note" data-ajouter-sujet="${echap(r.special === 'sans' ? '' : r.nom)}" data-ajouter-groupe="${echap(g.nom)}" title="Nouvelle note dans « ${echap(g.nom)} »" aria-label="Nouvelle note">＋</button></h3>` : ''}
           ${reduite ? titres(g.notes, 4) : `<div class="zone-notes">${g.notes.map(htmlNote).join('')}</div>`}
         </div>`;
       }).join('');
@@ -297,6 +299,7 @@ function dessinerNotes() {
       style="--teinte: var(${r.couleur >= 0 ? '--c' + r.couleur : '--discret'})">
       <header class="region-nom" title="Clic : réduire / agrandir · glisser : déplacer">
         ${plier(kr, r.nom)}<h2>${echap(r.nom)}</h2><span class="compte">${total}</span>
+        ${r.special === 'a-trier' ? '' : `<button type="button" class="ajout-note" data-ajouter-sujet="${echap(r.special === 'sans' ? '' : r.nom)}" data-ajouter-groupe="" title="Nouvelle note dans « ${echap(r.nom)} »" aria-label="Nouvelle note">＋</button>`}
       </header>
       ${contenu}
     </section>`;
@@ -741,6 +744,71 @@ function ouvrirNote(item) {
     },
   });
 }
+
+// ---------- ajouter une note (dans un sujet / groupe, ou à trier) ----------
+// La note n'est créée qu'au premier mot écrit. Rangée dans un sujet et titrée : prête (« a_faire ») ;
+// sinon « à trier », et Claude lui donnera titre et sujet au prochain tri.
+function nouvelleNote(projet, groupe) {
+  let item = null;
+  const titreAvant = document.title;
+  document.title = 'Carte · écriture';
+  ecrivainOuvert = ouvrirEcrivain({
+    libelleFin: 'Fermer',
+    titre: '',
+    details: '',
+    fermer: () => { ecrivainOuvert = null; document.title = titreAvant; charger(); },
+    enregistrer: async (v) => {
+      const titre = (v.titre || '').trim() || null;
+      const details = v.details || null;
+      if (!item) {
+        if (!titre && !details) return true;
+        const ligne = { texte_brut: titre || texteSimple(details).slice(0, 200), titre, details, type: 'note', source: 'app', projet: projet || null, groupe: groupe || null };
+        if (projet && titre) ligne.etat = 'a_faire';
+        const { data, error } = await sb.from('items').insert(ligne).select('id').single();
+        if (error) { toast('Ajout impossible : ' + error.message); return false; }
+        item = { ...ligne, id: data.id };
+        await sb.from('journal').insert({ item_id: item.id, action: 'cree', avant: null, apres: { projet: ligne.projet, groupe: ligne.groupe }, par: 'jeremie' });
+        return true;
+      }
+      const champs = { titre, details };
+      if (projet && titre && item.etat !== 'a_faire') champs.etat = 'a_faire';
+      Object.assign(item, champs);
+      const { error } = await sb.from('items').update(champs).eq('id', item.id);
+      if (error) { toast('Enregistrement impossible : ' + error.message); return false; }
+      return true;
+    },
+  });
+}
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-ajouter-sujet]');
+  if (!b) return;
+  e.stopPropagation();
+  nouvelleNote(b.dataset.ajouterSujet, b.dataset.ajouterGroupe);
+}, true);
+$('#btn-nouvelle-note').addEventListener('click', () => nouvelleNote('', ''));
+
+// ---------- supprimer une note (comme dans l'appli : elle passe « abandonnée », avec Annuler) ----------
+document.addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-supprimer]');
+  if (!b) return;
+  e.stopPropagation();
+  const item = trouver(b.dataset.supprimer);
+  if (!item) return;
+  const avant = item.etat;
+  etat.items = etat.items.filter((i) => i !== item);
+  dessiner();
+  const { error } = await sb.from('items').update({ etat: 'abandonne' }).eq('id', item.id);
+  if (error) { toast('Suppression impossible : ' + error.message); charger(); return; }
+  await sb.from('journal').insert({ item_id: item.id, action: 'supprime', avant: { etat: avant }, apres: { etat: 'abandonne' }, par: 'jeremie' });
+  toast('Note supprimée : ' + (libelle(item) || 'sans titre'), {
+    nom: 'Annuler',
+    faire: async () => {
+      await sb.from('items').update({ etat: avant }).eq('id', item.id);
+      await sb.from('journal').insert({ item_id: item.id, action: 'supprime', avant: { etat: 'abandonne' }, apres: { etat: avant, annule: true }, par: 'jeremie' });
+      charger();
+    },
+  });
+}, true);
 
 // =====================================================================
 // TÂCHES : la frise

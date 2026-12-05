@@ -206,3 +206,18 @@ body.glisse-en-cours, body.glisse-en-cours * { cursor: grabbing !important; }
 .note-carte.inserer-apres { box-shadow: 0 4px 0 0 var(--teinte) !important; }
 .titres li.inserer-avant { box-shadow: inset 0 2px 0 0 var(--teinte); }
 .titres li.inserer-apres { box-shadow: inset 0 -2px 0 0 var(--teinte); }
+
+/* Ajouter / supprimer une note depuis la carte */
+.ajout-note {
+  border: 0; background: none; color: var(--pale); padding: 0; width: 22px; height: 22px; border-radius: 50%;
+  font-size: 14px; line-height: 22px; margin-left: 6px; opacity: 0; transition: opacity .15s; align-self: center;
+}
+.region-nom:hover .ajout-note, .zone h3:hover .ajout-note, .ajout-note:focus-visible { opacity: 1; }
+.ajout-note:hover { background: color-mix(in srgb, var(--teinte) 16%, transparent); color: var(--texte); }
+.suppr-note {
+  position: absolute; top: 6px; right: 6px; border: 0; background: var(--carte); color: var(--pale);
+  width: 26px; height: 26px; border-radius: 50%; font-size: 12px; padding: 0; opacity: 0; transition: opacity .15s;
+}
+.note-carte:hover .suppr-note, .suppr-note:focus-visible { opacity: 1; }
+.suppr-note:hover { background: var(--survol); color: var(--alerte); }
+.fantome .suppr-note { display: none; }
