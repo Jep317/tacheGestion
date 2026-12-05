@@ -171,3 +171,28 @@ body.page-carte { padding: 0; height: 100vh; overflow: hidden; display: flex; fl
 .fermer-apercu { position: absolute; top: 12px; right: 12px; border: 0; background: none; color: var(--pale); font-size: 16px; width: 32px; height: 32px; border-radius: 50%; }
 .fermer-apercu:hover { background: var(--survol); color: var(--texte); }
 body.glisse-en-cours, body.glisse-en-cours * { cursor: grabbing !important; }
+
+/* Réduire / agrandir les régions (sujets) et les zones (groupes) */
+.plier {
+  border: 0; background: none; color: var(--pale); padding: 0; width: 22px; height: 22px; border-radius: 6px;
+  font-size: 13px; line-height: 22px; flex: none; align-self: center;
+}
+.plier:hover { background: color-mix(in srgb, var(--teinte) 14%, transparent); color: var(--texte); }
+.region-nom .plier { margin-right: -4px; }
+.zone h3 { display: flex; align-items: center; gap: 4px; }
+.zone h3 .plier { width: 18px; height: 18px; line-height: 18px; font-size: 11px; margin-left: -4px; }
+.zone h3 .compte { margin-left: 4px; }
+.titres { list-style: none; margin: 0; padding: 0; width: 236px; font: 450 14px/1.35 var(--serif); }
+.titres li { padding: 5px 0; border-bottom: 1px solid color-mix(in srgb, var(--teinte) 15%, var(--ligne)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.titres li:last-child { border-bottom: 0; }
+.titres .plus { color: var(--pale); font: 500 12.5px var(--ui); }
+.zone.reduite .titres { background: var(--carte); border: 1px solid var(--ligne); border-radius: 12px; padding: 4px 14px; }
+.zone.resume { width: 300px; }
+.zone.resume .titres { width: 100%; }
+.groupes-resume { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.groupes-resume span {
+  font: 500 12px var(--ui); color: color-mix(in srgb, var(--teinte) 70%, var(--texte));
+  background: color-mix(in srgb, var(--teinte) 12%, var(--fond)); border-radius: 999px; padding: 3px 10px;
+}
+.groupes-resume b { font-weight: 600; opacity: .6; margin-left: 2px; }
+.region.reduite { box-shadow: 0 2px 10px rgba(0, 0, 0, .04); }
