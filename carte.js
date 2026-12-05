@@ -23,6 +23,8 @@ const etat = {
   recherche: '',
   vue: null, // { x, y, s } : déplacement et zoom de la carte des notes
   positions: JSON.parse(lire('carte.positions') || '{}'),
+  disposition: {}, // pendant la visite : place actuelle de chaque région (pour ne rien chambouler en réduisant / agrandissant)
+  fixe: null,
   replies: new Set(JSON.parse(lire('carte.replies') || '[]')),
   ouvertsIci: new Set(), // grosses collections ouvertes pendant cette visite (sinon elles restent réduites) // régions ('r:…') et groupes ('z:…') réduits // régions placées à la main : cle -> { x, y }
 };
@@ -352,14 +354,43 @@ function dessinerNotes() {
   const ordre = [...rectsRegions].sort((a, b) => (b.cle === '§a_trier') - (a.cle === '§a_trier')
     || b.el.dataset.n - a.el.dataset.n || a.el.dataset.nom.localeCompare(b.el.dataset.nom, 'fr'));
   empiler(ordre, Math.sqrt(aire * ratio) * 1.05, 40);
+  // Après un « réduire / agrandir », chaque sujet garde sa place : on pousse seulement ce qui gêne.
   for (const r of rectsRegions) {
-    const p = etat.positions[r.cle];
-    r.el.style.left = (p ? p.x : r.x) + 'px';
-    r.el.style.top = (p ? p.y : r.y) + 'px';
+    const p = etat.disposition[r.cle] || etat.positions[r.cle];
+    if (p) { r.x = p.x; r.y = p.y; }
+  }
+  if (Object.keys(etat.disposition).length) pousser(rectsRegions, etat.fixe);
+  for (const r of rectsRegions) {
+    r.el.style.left = r.x + 'px';
+    r.el.style.top = r.y + 'px';
   }
   appliquerRecherche();
   majBoutonToutReduire();
   if (!etat.vue) toutVoir(); else appliquerVue();
+}
+
+/** Écarte les régions qui se chevauchent : celle qu'on vient de changer ne bouge pas,
+ *  les autres se décalent juste assez (à droite ou en bas) pour lui laisser la place. */
+function pousser(rects, fixe) {
+  const ECART_R = 40;
+  const touche = (a, b) => a.x < b.x + b.w + ECART_R && b.x < a.x + a.w + ECART_R && a.y < b.y + b.h + ECART_R && b.y < a.y + a.h + ECART_R;
+  const places = rects.filter((r) => r.cle === fixe);
+  const autres = rects.filter((r) => r.cle !== fixe).sort((a, b) => a.y - b.y || a.x - b.x);
+  for (const r of autres) {
+    let bouge = true;
+    for (let n = 0; bouge && n < 50; n++) {
+      bouge = false;
+      for (const p of places) {
+        if (!touche(r, p)) continue;
+        // Le plus petit décalage : vers la droite (si elle est à droite) ou vers le bas.
+        const dx = r.x >= p.x ? p.x + p.w + ECART_R - r.x : Infinity;
+        const dy = p.y + p.h + ECART_R - r.y;
+        if (dx <= dy) r.x += dx; else r.y += dy;
+        bouge = true;
+      }
+    }
+    places.push(r);
+  }
 }
 
 function boiteDuMonde() {
@@ -428,6 +459,9 @@ document.addEventListener('click', (e) => {
  *  et s'il ne tient plus dans l'écran une fois agrandi, la carte se recadre dessus (sans zoomer plus qu'avant). */
 function basculer(k, el) {
   const avant = el?.getBoundingClientRect();
+  // On fige la place actuelle de chaque sujet : seul ce qui gêne sera poussé.
+  for (const r of document.querySelectorAll('#monde .region')) etat.disposition[r.dataset.region] = { x: r.offsetLeft, y: r.offsetTop };
+  etat.fixe = k.startsWith('r:') ? k.slice(2) : k.slice(2).split('>')[0];
   const agrandir = etat.replies.has(k);
   agrandir ? etat.replies.delete(k) : etat.replies.add(k);
   agrandir ? etat.ouvertsIci.add(k) : etat.ouvertsIci.delete(k);
@@ -458,6 +492,7 @@ function basculer(k, el) {
 function regionsReduites() { return [...document.querySelectorAll('#monde .region')].every((r) => etat.replies.has('r:' + r.dataset.region)); }
 function majBoutonToutReduire() { $('#btn-tout-reduire').textContent = regionsReduites() ? 'Tout agrandir' : 'Tout réduire'; }
 $('#btn-tout-reduire').addEventListener('click', () => {
+  etat.disposition = {}; // tout change de taille : on refait un rangement complet
   const reduire = !regionsReduites();
   for (const r of document.querySelectorAll('#monde .region')) {
     const k = 'r:' + r.dataset.region;
@@ -470,6 +505,7 @@ $('#btn-tout-reduire').addEventListener('click', () => {
 });
 $('#btn-reorganiser').addEventListener('click', () => {
   etat.positions = {};
+  etat.disposition = {};
   ecrire('carte.positions', '{}');
   dessinerNotes();
   toutVoir();
@@ -602,6 +638,7 @@ function finirGlisse(e, annule = false) {
   if (annule) { dessiner(); return; }
   if (g.type === 'region') {
     etat.positions[g.el.dataset.region] = { x: g.el.offsetLeft, y: g.el.offsetTop };
+    if (Object.keys(etat.disposition).length) etat.disposition[g.el.dataset.region] = etat.positions[g.el.dataset.region];
     ecrire('carte.positions', JSON.stringify(etat.positions));
   } else if (g.type === 'note' && g.cible && g.item) rangerNote(g.item, g.cible);
   else if (g.type === 'tache' && g.cible && g.item) deplacerTache(g.item, g.cible);
