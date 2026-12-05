@@ -52,6 +52,8 @@ let glisse = null;
 // ---------- utilitaires ----------
 function lire(cle) { try { return localStorage.getItem('taches.' + cle); } catch { return null; } }
 function ecrire(cle, v) { try { localStorage.setItem('taches.' + cle, v); } catch { /* navigation privée */ } }
+// Zoom de la frise des tâches (mémorisé).
+let zoomFrise = Math.min(1.6, Math.max(0.35, Number(lire('carte.zoomFrise')) || 1));
 function echap(t) {
   return String(t ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
@@ -183,7 +185,8 @@ function choisirMode(mode, { sansDessin = false } = {}) {
   document.querySelectorAll('[data-mode]').forEach((b) => b.setAttribute('aria-selected', b.dataset.mode === etat.mode));
   $('#vue-carte-notes').hidden = etat.mode !== 'notes';
   $('#vue-carte-taches').hidden = etat.mode !== 'taches';
-  document.querySelectorAll('[data-pour]').forEach((b) => (b.hidden = b.dataset.pour !== etat.mode));
+  document.querySelectorAll('[data-pour]').forEach((b) => (b.hidden = !b.dataset.pour.split(' ').includes(etat.mode)));
+  if (etat.mode === 'taches') appliquerZoomFrise();
   document.title = etat.mode === 'notes' ? 'Carte des notes' : 'Frise des tâches';
   fermerApercu();
   if (!sansDessin) dessiner();
@@ -1035,8 +1038,56 @@ $('#vue-carte-notes').addEventListener('dblclick', (e) => {
   getSelection()?.removeAllRanges();
   appliquerVue(true);
 });
-$('#btn-zoom-plus').addEventListener('click', () => zoomer(1.3));
-$('#btn-zoom-moins').addEventListener('click', () => zoomer(1 / 1.3));
+$('#btn-zoom-plus').addEventListener('click', () => (etat.mode === 'taches' ? zoomerFrise(1.2) : zoomer(1.3)));
+$('#btn-zoom-moins').addEventListener('click', () => (etat.mode === 'taches' ? zoomerFrise(1 / 1.2) : zoomer(1 / 1.3)));
+
+// ---------- zoom de la frise des tâches (molette, pincement, boutons − / +) ----------
+function appliquerZoomFrise() {
+  $('#frise').style.zoom = zoomFrise;
+}
+/** Zoome la frise en gardant sous le curseur (ou au centre) ce qui y était. */
+function zoomerFrise(facteur, cx, cy, depart = zoomFrise) {
+  const vue = $('#vue-carte-taches');
+  if (cx == null) { cx = vue.clientWidth / 2; cy = vue.clientHeight / 2; }
+  const z = Math.min(1.6, Math.max(0.35, depart * facteur));
+  if (Math.abs(z - zoomFrise) < 0.001) return;
+  const px = (vue.scrollLeft + cx) / zoomFrise;
+  const py = (vue.scrollTop + cy) / zoomFrise;
+  zoomFrise = z;
+  appliquerZoomFrise();
+  vue.scrollLeft = px * z - cx;
+  vue.scrollTop = py * z - cy;
+  ecrire('carte.zoomFrise', String(Math.round(z * 1000) / 1000));
+}
+$('#vue-carte-taches').addEventListener('wheel', (e) => {
+  // Maj + molette : défilement horizontal ; pavé tactile à deux doigts (de côté) : défilement normal.
+  if (e.shiftKey || (!e.ctrlKey && e.deltaMode === 0 && Math.abs(e.deltaX) > 0)) return;
+  e.preventDefault();
+  const r = e.currentTarget.getBoundingClientRect();
+  zoomerFrise(Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0018)), e.clientX - r.left, e.clientY - r.top);
+}, { passive: false });
+// Deux doigts sur la frise : on pince pour zoomer (le navigateur ne zoome pas la page).
+let pinceFrise = null;
+const ecartTouches = (t) => ({ d: Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY) || 1,
+  cx: (t[0].clientX + t[1].clientX) / 2, cy: (t[0].clientY + t[1].clientY) / 2 });
+$('#vue-carte-taches').addEventListener('touchstart', (e) => {
+  if (e.touches.length !== 2) return;
+  if (glisse) { clearTimeout(glisse.minuteur); if (glisse.actif) finirGlisse(null, true); glisse = null; }
+  pinceFrise = { ...ecartTouches(e.touches), z: zoomFrise };
+}, { passive: true });
+$('#vue-carte-taches').addEventListener('touchmove', (e) => {
+  if (!pinceFrise || e.touches.length !== 2) return;
+  e.preventDefault();
+  const c = ecartTouches(e.touches);
+  const vue = e.currentTarget;
+  const r = vue.getBoundingClientRect();
+  zoomerFrise(c.d / pinceFrise.d, c.cx - r.left, c.cy - r.top, pinceFrise.z);
+  // On suit aussi le déplacement des deux doigts.
+  vue.scrollLeft -= c.cx - pinceFrise.cx; vue.scrollTop -= c.cy - pinceFrise.cy;
+  pinceFrise.cx = c.cx; pinceFrise.cy = c.cy;
+}, { passive: false });
+$('#vue-carte-taches').addEventListener('touchend', (e) => { if (e.touches.length < 2) pinceFrise = null; });
+$('#vue-carte-taches').addEventListener('touchcancel', () => { pinceFrise = null; });
 // Réduire / agrandir une région ou un groupe (mémorisé), ou toutes les régions d'un coup.
 /** Plus de 10 notes : sujet ou groupe réduit par défaut, à chaque ouverture de la carte. */
 const GROSSE = 10;
@@ -1106,7 +1157,13 @@ $('#btn-reorganiser').addEventListener('click', () => {
   toutVoir();
 });
 document.addEventListener('keydown', (e) => {
-  if (ecrivainOuvert || etat.mode !== 'notes' || e.target.closest('input, textarea, [contenteditable]')) return;
+  if (ecrivainOuvert || e.target.closest('input, textarea, [contenteditable]')) return;
+  if (etat.mode === 'taches') {
+    if (e.key === '+' || e.key === '=') zoomerFrise(1.2);
+    else if (e.key === '-') zoomerFrise(1 / 1.2);
+    else if (e.key === '0') { zoomerFrise(1, null, null, 1); }
+    return;
+  }
   if (e.key === '0') toutVoir();
   else if (e.key === '+' || e.key === '=') zoomer(1.3);
   else if (e.key === '-') zoomer(1 / 1.3);
@@ -1175,6 +1232,14 @@ document.addEventListener('pointerdown', (e) => {
     } else glisse = { ...base, type: 'fond', vx: etat.vue.x, vy: etat.vue.y, titre: e.target.closest('.zone h3') };
   } else {
     const t = e.target.closest('.tache-carte');
+    // À la souris, tirer le fond de la frise la fait défiler (pratique quand la molette zoome).
+    if (!t && e.pointerType === 'mouse' && e.target.closest('#vue-carte-taches')) {
+      const f = $('#vue-carte-taches');
+      e.preventDefault();
+      glisse = { ...base, type: 'defiler', actif: true, sl: f.scrollLeft, st: f.scrollTop };
+      f.classList.add('saisie');
+      return;
+    }
     if (!t || e.target.closest('.case, .sous')) return;
     glisse = { ...base, type: 'tache', el: t, item: trouver(t.dataset.carteId) };
   }
@@ -1201,6 +1266,7 @@ document.addEventListener('pointermove', (e) => {
   if (g.type === 'lien') { suivreLien(g, e); return; }
   const dx = e.clientX - g.x0;
   const dy = e.clientY - g.y0;
+  if (g.type === 'defiler') { const f = $('#vue-carte-taches'); f.scrollLeft = g.sl - dx; f.scrollTop = g.st - dy; return; }
   if (g.attente) {
     if (Math.hypot(dx, dy) < 8) return;
     // Le doigt a bougé avant l'appui long : c'est la carte qu'on déplace (ou la frise qui défile).
@@ -1294,6 +1360,7 @@ function finirGlisse(e, annule = false) {
   if (!g || (e && e.pointerId !== g.id)) return;
   glisse = null;
   if (g.type === 'lien') { finirLien(g, annule); return; }
+  if (g.type === 'defiler') { $('#vue-carte-taches').classList.remove('saisie'); return; }
   clearTimeout(g.minuteur);
   cancelAnimationFrame(minuteurDefile);
   $('#vue-carte-notes').classList.remove('saisie');
