@@ -35,6 +35,9 @@ const TYPES_NOTES = ['note', 'idee'];
 // Mode « bureau » (?bureau=1) : la liste seule, en colonne à droite, pour servir de fond d'écran
 // (par ex. avec Lively Wallpaper). Pas d'ajout ni d'onglets ; les horizons lointains sont repliés.
 const BUREAU = new URLSearchParams(location.search).has('bureau');
+// ?fiche=<id> : la page n'affiche que la fiche complète de cet élément (ouverte dans la Carte, à droite).
+let FICHE = new URLSearchParams(location.search).get('fiche');
+if (FICHE) document.body.classList.add('fiche-seule');
 if (BUREAU) document.body.classList.add('bureau');
 
 const etat = {
@@ -1270,6 +1273,7 @@ async function repondre(ids, accepter) {
 function afficher() {
   afficherProjets();
   majListeProjets();
+  if (FICHE) { afficherFicheSeule(); return; }
   // Liste par horizon (« À trier » n'a pas encore de projet : on le montre toujours)
   const liste = etat.items.filter((i) => filtreCategorie(i) && (i.etat === 'a_trier' || filtreProjet(i)));
   const aTrier = liste.filter((i) => i.etat === 'a_trier');
@@ -1328,6 +1332,37 @@ function afficher() {
   $('#liste-notes').innerHTML = htmlNotes;
   afficherCourses();
   restaurerSaisies(garde);
+}
+
+/** Mode « fiche seule » (Carte) : la fiche complète d'un seul élément, ouverte, réglages dépliés au départ. */
+function afficherFicheSeule() {
+  const i = etat.items.find((x) => x.id === FICHE);
+  if (!i) {
+    $('#vue-liste').innerHTML = '<div class="vide">Cette tâche n’est plus dans la liste (faite ou supprimée).</div>';
+    if (parent !== window) parent.postMessage({ ficheFinie: FICHE }, location.origin);
+    return;
+  }
+  etat.ouverts.add(FICHE);
+  const garde = garderSaisies();
+  $('#vue-liste').innerHTML = `<ul class="items">${carte(i, { cocher: estTache(i), contexte: true })}</ul>`;
+  restaurerSaisies(garde);
+}
+function choisirFiche(id) {
+  FICHE = id;
+  etat.ouverts.clear(); etat.edition.clear(); etat.ajouts.clear();
+  etat.reglages.clear(); etat.reglages.add(id);
+  afficher();
+  scrollTo(0, 0);
+}
+if (FICHE) {
+  etat.reglages.add(FICHE);
+  // La Carte réutilise la même fiche pour la tâche suivante, sans recharger la page.
+  addEventListener('message', (e) => { if (e.origin === location.origin && e.data?.fiche) choisirFiche(e.data.fiche); });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !e.defaultPrevented && !e.target.closest('input, textarea, select, [contenteditable]') && !document.querySelector('.voile:not([hidden])')) {
+      parent.postMessage({ fermerFiche: true }, location.origin);
+    }
+  });
 }
 
 /** Notes d'un sujet : d'abord celles sans groupe, puis un bloc repliable par groupe (fermé par défaut, mémorisé). */

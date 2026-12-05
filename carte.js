@@ -146,7 +146,7 @@ async function charger() {
   dessiner();
   dessinerSequences();
   const ouvert = $('#apercu').dataset.id;
-  if (ouvert && !$('#apercu').hidden) { if (trouver(ouvert)) montrerApercu(trouver(ouvert)); else fermerApercu(); }
+  if (ouvert && !$('#apercu').hidden && !trouver(ouvert)) fermerApercu();
 }
 
 async function journal(item_id, action, avant, apres) {
@@ -1827,24 +1827,26 @@ document.addEventListener('click', (e) => {
 }, true);
 
 // ---------- aperçu d'une tâche (volet à droite) ----------
+/** Clic sur une tâche : à droite, la même fiche complète que dans l'appli (réglages, échéance, rappels, sous-tâches…). */
 function montrerApercu(t) {
   const a = $('#apercu');
-  const cat = categorie(t.categorie_id);
-  const texte = texteDe(t);
-  const lignes = etat.checklist.get(t.id) || [];
-  const enfants = sousTachesDe(t.id);
+  if (!t) return;
+  if (!a.hidden && a.dataset.id === t.id) return;
   a.dataset.id = t.id;
-  a.innerHTML = `
-    <button type="button" class="fermer-apercu" aria-label="Fermer" title="Fermer (Échap)">✕</button>
-    <p class="surtitre">${[cat?.nom, t.projet, t.echeance ? 'échéance ' + dateJour(t.echeance) : ''].filter(Boolean).map(echap).join(' · ')}</p>
-    <h2>${echap(libelle(t))}</h2>
-    ${texte ? `<div class="article">${rendreMarkdown(texte)}</div>` : ''}
-    ${enfants.length ? `<h3>Sous-tâches</h3><ul class="liste-carte">${enfants.map((c) => `<li class="sous"><button type="button" class="case petite" data-fait="${c.id}" title="Fait"></button>${echap(libelle(c))}</li>`).join('')}</ul>` : ''}
-    ${lignes.length ? `<h3>Checklist</h3><ul class="liste-carte">${lignes.map((l) => `<li class="${l.coche ? 'coche' : ''}"><span class="puce">${l.coche ? '☑' : '☐'}</span>${echap(l.texte)}</li>`).join('')}</ul>` : ''}
-    <p class="fin"><button type="button" class="lien" data-ecrire="${t.id}">✏️ Modifier le texte</button>
-    ${t.etat !== 'a_trier' ? `<button type="button" class="principal" data-fait="${t.id}">Fait</button>` : ''}</p>`;
+  a.classList.add('avec-fiche');
+  let cadre = a.querySelector('iframe');
+  if (!cadre) {
+    a.innerHTML = `<div class="haut-fiche"><span>Tâche</span>
+      <button type="button" class="fermer-apercu" aria-label="Fermer" title="Fermer (Échap)">✕</button></div>
+      <iframe class="fiche-app" title="Fiche de la tâche" src="index.html?fiche=${encodeURIComponent(t.id)}"></iframe>`;
+  } else cadre.contentWindow.postMessage({ fiche: t.id }, location.origin);
   a.hidden = false;
 }
+addEventListener('message', (e) => {
+  if (e.origin !== location.origin) return;
+  if (e.data?.fermerFiche) fermerApercu();
+  if (e.data?.ficheFinie && e.data.ficheFinie === $('#apercu').dataset.id) fermerApercu();
+});
 function fermerApercu() { const a = $('#apercu'); a.hidden = true; delete a.dataset.id; }
 document.addEventListener('click', (e) => {
   if (e.target.closest('.fermer-apercu')) fermerApercu();
