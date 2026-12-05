@@ -200,6 +200,10 @@ class WidgetTaches : AppWidgetProvider() {
             v.setOnClickPendingIntent(R.id.btn_ajouter, activite(ctx, 3, ajout(false)))
             v.setOnClickPendingIntent(R.id.btn_dicter, activite(ctx, 4, ajout(true)))
             v.setOnClickPendingIntent(R.id.btn_courses, activite(ctx, 6, Intent(ctx, CoursesActivity::class.java)))
+            // Carte en grand (essai) : la page carte.html du site, ouverte sur les notes ou sur la frise des tâches
+            // selon l'onglet du widget.
+            val carte = Intent(Intent.ACTION_VIEW, Uri.parse(Supabase.APPLI_WEB + "carte.html?mode=" + (if (surNotes) "notes" else "taches")))
+            v.setOnClickPendingIntent(R.id.btn_carte, activite(ctx, 11, carte))
             val actu = Intent(ctx, WidgetTaches::class.java).setAction(ACTUALISER)
             v.setOnClickPendingIntent(
                 R.id.btn_actualiser,

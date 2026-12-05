@@ -70,6 +70,16 @@
             android:visibility="gone" />
 
         <ImageButton
+            android:id="@+id/btn_carte"
+            android:layout_width="34dp"
+            android:layout_height="36dp"
+            android:background="@android:color/transparent"
+            android:contentDescription="Ouvrir la carte en grand"
+            android:padding="8dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_carte" />
+
+        <ImageButton
             android:id="@+id/btn_actualiser"
             android:layout_width="36dp"
             android:layout_height="36dp"
