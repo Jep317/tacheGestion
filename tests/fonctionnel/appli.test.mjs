@@ -40,7 +40,7 @@ const base = (champs) => ({
   priorite_rang: null, priorite_raison: null, special: null, agenda: false, sequence_id: null, sequence_rang: null, sequence_jour: null, ...champs,
 });
 const ITEMS = [
-  base({ id: '00000000-0000-0000-0000-000000000001', texte_brut: 'appeler le garage', titre: 'Appeler le garage', horizon: 'maintenant', ordre: 1, categorie_id: 'c1' }),
+  base({ id: '00000000-0000-0000-0000-000000000001', texte_brut: 'appeler le garage', titre: 'Appeler le garage', horizon: 'maintenant', ordre: 1, categorie_id: 'c1', sous_faites: 1, sous_total: 3 }),
   base({ id: '00000000-0000-0000-0000-000000000002', texte_brut: 'impots', titre: 'Déclarer les impôts', horizon: 'bientot', ordre: 1, echeance: AUJ }),
   base({ id: '00000000-0000-0000-0000-000000000003', texte_brut: 'truc en vrac <img src=x onerror=window.__pirate=1>', etat: 'a_trier' }),
   base({ id: '00000000-0000-0000-0000-000000000004', texte_brut: 'idee', titre: 'Exercice impro', type: 'note', projet: 'Impro', details: '## Règle\nUn **exercice**.' }),
@@ -64,13 +64,15 @@ async function ouvrir({ connecte = true } = {}) {
     const req = route.request();
     const url = new URL(req.url());
     const table = url.pathname.split('/rest/v1/')[1];
+    if (table === 'rpc/liste_affichage') {
+      const liste = { jour: AUJ, items: ITEMS, courses: null, hors_liste: [], categories: [{ id: 'c1', nom: 'Maison', ordre: 1 }], checklist: [], sequences: [] };
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(liste) });
+    }
     if (req.method() !== 'GET') {
       ecritures.push({ methode: req.method(), table, corps: req.postDataJSON?.() ?? null, filtre: url.search });
       return route.fulfill({ status: 201, contentType: 'application/json', body: JSON.stringify(req.method() === 'POST' ? [{ id: '00000000-0000-0000-0000-0000000000ff' }] : []) });
     }
     let corps = [];
-    if (table === 'items' && url.searchParams.get('etat')?.startsWith('in.')) corps = ITEMS;
-    else if (table === 'categories') corps = [{ id: 'c1', nom: 'Maison', ordre: 1 }];
     const objet = (req.headers().accept || '').includes('vnd.pgrst.object');
     return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(objet ? null : corps) });
   });
@@ -99,6 +101,8 @@ test('la liste s\'affiche par horizon, sans exécuter le HTML saisi', { skip: !c
   assert.equal(await page.evaluate(() => window.__pirate), undefined, 'le HTML d\'une tâche ne doit pas s\'exécuter');
   // Les notes ne sont pas dans la liste des tâches.
   assert.equal(await liste.getByText('Exercice impro').count(), 0);
+  // Compteur de sous-tâches calculé par la base (liste_affichage).
+  await liste.locator('li.item', { hasText: 'Appeler le garage' }).getByText('1/3').waitFor();
   assert.deepEqual(erreurs, []);
   await fermer();
 });
@@ -147,6 +151,27 @@ test('la Carte se charge sans erreur', { skip: !chromium && 'playwright absent' 
   const { page, erreurs, fermer } = await ouvrir();
   await page.goto(adresse + 'carte.html');
   await page.getByText('Exercice impro').first().waitFor();
+  assert.deepEqual(erreurs, []);
+  await fermer();
+});
+
+test('glisser une tâche au-dessus d\'une autre appelle deplacer_item (même fonction que le widget)', { skip: !chromium && 'playwright absent' }, async () => {
+  const { page, ecritures, erreurs, fermer } = await ouvrir();
+  const liste = page.locator('#vue-liste');
+  const source = liste.locator('li.item', { hasText: 'Déclarer les impôts' }).first().locator('.titre');
+  const cible = liste.locator('li.item', { hasText: 'Appeler le garage' }).first();
+  await source.waitFor();
+  const a = await source.boundingBox();
+  const b = await cible.boundingBox();
+  await page.mouse.move(a.x + 20, a.y + a.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(a.x + 20, a.y + a.height / 2 - 20, { steps: 4 });
+  await page.mouse.move(b.x + 20, b.y + 4, { steps: 10 });
+  await page.mouse.up();
+  await page.waitForFunction(() => document.body.innerText.includes('Déplacée dans « Maintenant »'));
+  const appel = ecritures.find((e) => e.table === 'rpc/deplacer_item');
+  assert.deepEqual(appel.corps, { p_id: '00000000-0000-0000-0000-000000000002', p_horizon: 'maintenant', p_position: 0 });
+  assert.equal(ecritures.filter((e) => e.table === 'items').length, 0, 'plus de mise à jour tâche par tâche');
   assert.deepEqual(erreurs, []);
   await fermer();
 });

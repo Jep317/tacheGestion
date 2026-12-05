@@ -56,7 +56,6 @@ const etat = {
   edition: new Set(),        // fiches en mode édition (bouton ✏) : titre et texte modifiables       // fiches dont le panneau « Réglages » est déplié
   ajouts: new Map(),         // fiche -> champ d'ajout affiché ('sous', 'check' ou 'note')
   sections: BUREAU ? {} : JSON.parse(lire('sections') || '{}'),
-  liens: [],                 // tous les enfants (faits compris) : { id, parent_id, etat, type }, pour la progression « 2/5 »
   horsListe: new Map(),      // parents déjà faits, pour afficher « ↳ Garage » sous un enfant encore ouvert
   checklist: new Map(),      // item_id -> lignes de checklist triées
   replies: new Set(JSON.parse(lire('replies') || '[]')), // tâches dont on a replié les sous-tâches
@@ -154,15 +153,10 @@ function chargerBientot() { clearTimeout(minuteurCharger); minuteurCharger = set
 async function charger() {
   // Pendant un glisser-déposer, on ne redessine pas la liste sous le doigt : on recharge au lâcher.
   if (glisse) { glisse.recharger = true; return; }
-  const [items, cats, liens, lignes, props, articles, rappels, questions, reglagesAgenda, evenements, seqs, seqFaites] = await Promise.all([
-    sb.from('items')
-      .select('id, texte_brut, titre, details, type, categorie_id, horizon, etat, theme, projet, groupe, ordre, echeance, echeance_heure, recurrence, cree_le, parent_id, priorite_jour, priorite_rang, priorite_raison, special, agenda, sequence_id, sequence_rang, sequence_jour')
-      .in('etat', ['a_trier', 'a_faire', 'en_cours'])
-      .order('ordre', { ascending: true, nullsFirst: false })
-      .order('cree_le', { ascending: true }),
-    sb.from('categories').select('id, nom, ordre').order('ordre').order('nom'),
-    sb.from('items').select('id, parent_id, etat, type').not('parent_id', 'is', null),
-    sb.from('checklist').select('id, item_id, texte, coche, ordre, cree_le').order('ordre').order('cree_le'),
+  // La liste elle-même vient d'une seule fonction de la base, partagée avec le widget Android (liste_affichage) :
+  // éléments ouverts + compteurs, catégories, checklist, séquences. Le reste (propositions, rappels…) à côté.
+  const [liste, props, articles, rappels, questions, reglagesAgenda, evenements] = await Promise.all([
+    sb.rpc('liste_affichage'),
     sb.from('propositions').select('id, item_id, action, changements, raison, revue')
       .eq('statut', 'en_attente').order('cree_le'),
     sb.from('articles_courses').select('nom, fois, dernier').order('fois', { ascending: false }).order('dernier', { ascending: false }).limit(300),
@@ -172,35 +166,25 @@ async function charger() {
     sb.from('agenda_reglages').select('*').maybeSingle(),
     sb.from('agenda_evenements').select('event_id, titre, jour, heure').eq('statut', 'propose')
       .gte('jour', aujourdhui()).order('jour').order('heure', { nullsFirst: true }),
-    sb.from('sequences').select('id, nom, couleur, jours, par_jour, mode, en_pause').eq('archivee', false).order('ordre').order('cree_le'),
-    sb.from('items').select('id, sequence_id, sequence_jour, fait_le').not('sequence_id', 'is', null).eq('etat', 'fait'),
   ]);
-  const error = items.error || cats.error || liens.error || lignes.error || rappels.error;
+  const error = liste.error || rappels.error;
   if (error) { toast('Impossible de charger la liste : ' + error.message); return; }
+  const d = liste.data;
   // La liste de courses est une tâche à part : elle n'apparaît que dans l'onglet « Courses ».
-  etat.courses = items.data.find((i) => i.special === 'courses') || null;
-  etat.items = items.data.filter((i) => !i.special);
+  etat.courses = d.courses || null;
+  etat.items = d.items;
   etat.articles = articles.data || [];
-  etat.categories = cats.data;
+  etat.categories = d.categories;
   etat.rappels = rappels.data;
-  // Séquences : facultatives (si la table manque, la liste s'affiche quand même).
-  etat.sequences = seqs.data || [];
-  etat.sequencesFaites = seqFaites.data || [];
+  etat.sequences = d.sequences;
   planifierNotifications();
-  etat.liens = liens.data;
   etat.checklist = new Map();
-  for (const l of lignes.data) {
+  for (const l of d.checklist) {
     if (!etat.checklist.has(l.item_id)) etat.checklist.set(l.item_id, []);
     etat.checklist.get(l.item_id).push(l);
   }
   // Parents déjà faits (ou abandonnés) d'éléments encore ouverts : juste leur titre.
-  const actifs = new Set(etat.items.map((i) => i.id));
-  const manquants = [...new Set(etat.items.map((i) => i.parent_id).filter((p) => p && !actifs.has(p)))];
-  etat.horsListe = new Map();
-  if (manquants.length) {
-    const { data } = await sb.from('items').select('id, titre, texte_brut, parent_id, etat, type').in('id', manquants);
-    for (const p of data || []) etat.horsListe.set(p.id, p);
-  }
+  etat.horsListe = new Map(d.hors_liste.map((p) => [p.id, p]));
   // Les propositions ne sont pas bloquantes : si la table manque, on affiche quand même la liste.
   etat.propositions = (props.data || []).filter((p) => etat.items.some((i) => i.id === p.item_id));
   etat.questions = questions.data || []; // non bloquant non plus
@@ -270,8 +254,8 @@ function sousTaches(id) { return etat.items.filter((i) => i.parent_id === id && 
 function notesDe(id) { return etat.items.filter((i) => i.parent_id === id && TYPES_NOTES.includes(i.type)); }
 /** Progression d'une tâche parent : sous-tâches faites / total (les abandonnées ne comptent pas). */
 function progression(id) {
-  const enfants = etat.liens.filter((l) => l.parent_id === id && TYPES_TACHE.includes(l.type) && l.etat !== 'abandonne');
-  return { faits: enfants.filter((l) => l.etat === 'fait').length, total: enfants.length };
+  const i = trouver(id);
+  return { faits: i?.sous_faites || 0, total: i?.sous_total || 0 };
 }
 /** Nombre d'ancêtres (0 pour une tâche principale). */
 function profondeur(i) {
@@ -1082,22 +1066,21 @@ function blocAujourdhui() {
 // ---------- séquences : les tâches du jour de chaque plan de travail ----------
 // Le calcul (quelles tâches sont « du jour ») est fait par Supabase (sequences_actualiser).
 function blocSequences() {
-  const jour = aujourdhui();
   let html = '';
   for (const s of etat.sequences || []) {
     const ouvertes = etat.items.filter((i) => i.sequence_id === s.id && (i.etat === 'a_faire' || i.etat === 'en_cours'));
     const duJour = ouvertes.filter((i) => i.sequence_jour).sort((a, b) => (a.sequence_rang ?? 0) - (b.sequence_rang ?? 0));
-    const faites = (etat.sequencesFaites || []).filter((f) => f.sequence_id === s.id);
-    const faitesAujourdhui = faites.filter((f) => f.fait_le && new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Paris' }).format(new Date(f.fait_le)) === jour);
-    if (!duJour.length && !faitesAujourdhui.length) continue;
-    const total = ouvertes.length + faites.length;
+    const faites = s.faites || 0; // compteurs calculés par la base (liste_affichage)
+    const faitesAujourdhui = s.faites_auj || 0;
+    if (!duJour.length && !faitesAujourdhui) continue;
+    const total = ouvertes.length + faites;
     const suivante = ouvertes.filter((i) => !i.sequence_jour).sort((a, b) => (a.sequence_rang ?? 0) - (b.sequence_rang ?? 0))[0];
     const avancer = suivante && s.mode === 'limite' && !duJour.length
       ? `<button type="button" class="lien" data-seq-avancer="${suivante.id}">Avancer la suivante</button>` : '';
     const ouvert = etat.sections['seq:' + s.id] ?? true;
     html += `<details class="sequence-jour" data-section="seq:${s.id}" style="--seq:${echap(s.couleur || '#3b7a6b')}" ${ouvert ? 'open' : ''}>
       <summary><h2><button type="button" class="seq-titre" data-seq-ouvrir="${s.id}" title="Régler la séquence">Séquence · ${echap(s.nom)}</button>
-        <span class="seq-prog">${faites.length}/${total} · ${duJour.length + faitesAujourdhui.length} aujourd'hui</span></h2></summary>
+        <span class="seq-prog">${faites}/${total} · ${duJour.length + faitesAujourdhui} aujourd'hui</span></h2></summary>
       ${duJour.length ? `<ul class="items">${duJour.map((i) => carte(i, { arbre: true })).join('')}</ul>`
         : `<p class="seq-fini">✓ Tout est fait pour aujourd'hui. ${avancer}</p>`}
     </details>`;
@@ -2550,35 +2533,36 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && glisse) 
 
 /** Range la tâche dans l'horizon choisi, à la place choisie, et renumérote l'ordre de cet horizon (1 = en tête). */
 async function deplacer(item, { horizon, avant, enTete }) {
-  const voisins = etat.items.filter((i) => i.id !== item.id && i.horizon === horizon && i.etat !== 'a_trier' && TYPES_LISTE.includes(i.type));
+  const dansHorizon = (h) => etat.items.filter((i) => i.horizon === h && i.etat !== 'a_trier' && TYPES_LISTE.includes(i.type));
+  const voisins = dansHorizon(horizon).filter((i) => i.id !== item.id);
   const pos = enTete ? 0 : avant ? voisins.findIndex((i) => i.id === avant) : voisins.length;
-  const avantDeplacement = { horizon: item.horizon, ordre: item.ordre ?? null };
+  const ancien = { horizon: item.horizon, position: dansHorizon(item.horizon).indexOf(item) };
   const changes = calculerDeplacement(voisins, item, horizon, pos);
   if (!changes.length) return;
-  // Tout de suite à l'écran, puis dans la base.
+  // Tout de suite à l'écran, puis dans la base en un seul appel (deplacer_item : renumérote et note au journal,
+  // la même fonction que les boutons du widget Android).
   for (const c of changes) Object.assign(c.i, c.champs);
   etat.items.sort((a, b) => (a.ordre ?? 1e9) - (b.ordre ?? 1e9) || a.cree_le.localeCompare(b.cree_le));
-  if (horizon !== avantDeplacement.horizon) etat.sections[horizon] ??= true;
+  if (horizon !== ancien.horizon) etat.sections[horizon] ??= true;
   afficher();
-  const res = await Promise.all(changes.map((c) => sb.from('items').update(c.champs).eq('id', c.i.id)));
-  const err = res.find((r) => r.error);
-  if (err) { toast('Déplacement impossible : ' + err.error.message); charger(); return; }
-  await sb.from('journal').insert({ item_id: item.id, action: 'deplace', avant: avantDeplacement, apres: { horizon, ordre: item.ordre }, par: 'jeremie' });
+  const { error } = await sb.rpc('deplacer_item', { p_id: item.id, p_horizon: horizon, p_position: pos < 0 ? null : pos });
+  if (error) { toast('Déplacement impossible : ' + error.message); charger(); return; }
   const nom = HORIZONS.find((h) => h.cle === horizon)?.nom || horizon;
-  let message = horizon !== avantDeplacement.horizon ? `Déplacée dans « ${nom} ».` : 'Ordre modifié.';
+  let message = horizon !== ancien.horizon ? `Déplacée dans « ${nom} ».` : 'Ordre modifié.';
   if (item.echeance && RANGS_HORIZON[horizon] > RANGS_HORIZON[horizonSelonEcheance(item.echeance)]) {
     message = `Échéance le ${dateCourte(item.echeance)} : Claude la remontera. Change l'échéance pour la garder ici.`;
   }
-  toast(message, { nom: 'Annuler', faire: () => annulerDeplacement(changes) });
+  toast(message, { nom: 'Annuler', faire: () => annulerDeplacement(item, changes, ancien) });
 }
 
-async function annulerDeplacement(changes) {
+async function annulerDeplacement(item, changes, ancien) {
   for (const c of changes) Object.assign(c.i, c.ancien);
   etat.items.sort((a, b) => (a.ordre ?? 1e9) - (b.ordre ?? 1e9) || a.cree_le.localeCompare(b.cree_le));
   afficher();
-  await Promise.all(changes.map((c) => sb.from('items').update(c.ancien).eq('id', c.i.id)));
-  const item = changes.find((c) => 'horizon' in c.champs)?.i || changes[0].i;
-  await sb.from('journal').insert({ item_id: item.id, action: 'deplace', apres: { annule: true }, par: 'jeremie' });
+  if (ancien.horizon) {
+    const { error } = await sb.rpc('deplacer_item', { p_id: item.id, p_horizon: ancien.horizon, p_position: ancien.position < 0 ? null : ancien.position });
+    if (error) toast('Annulation impossible : ' + error.message);
+  }
   charger();
 }
 
