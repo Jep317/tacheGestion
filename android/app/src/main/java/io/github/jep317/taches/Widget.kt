@@ -46,7 +46,7 @@ class WidgetTaches : AppWidgetProvider() {
                     choisirOnglet(ctx, id, intent.getStringExtra("onglet") ?: TACHES)
                     val g = AppWidgetManager.getInstance(ctx)
                     g.updateAppWidget(id, vues(ctx, id))
-                    g.notifyAppWidgetViewDataChanged(intArrayOf(id), R.id.liste)
+                    redessinerSansReseau(ctx, id)
                 }
             }
             else -> super.onReceive(ctx, intent)
@@ -82,6 +82,15 @@ class WidgetTaches : AppWidgetProvider() {
             val s = (p.getStringSet("ouverts_$id", emptySet()) ?: emptySet()).toMutableSet()
             if (!s.remove(cle)) s += cle
             p.edit().putStringSet("ouverts_$id", s).commit()
+            redessinerSansReseau(ctx, id)
+        }
+
+        /** Widgets à redessiner avec la liste déjà chargée (replier une rubrique, changer d'onglet ou de filtre) :
+         *  pas d'aller-retour réseau, donc la réponse est immédiate. */
+        val sansReseau: MutableSet<Int> = java.util.Collections.synchronizedSet(mutableSetOf())
+
+        fun redessinerSansReseau(ctx: Context, id: Int) {
+            sansReseau += id
             AppWidgetManager.getInstance(ctx).notifyAppWidgetViewDataChanged(intArrayOf(id), R.id.liste)
         }
 
@@ -95,9 +104,8 @@ class WidgetTaches : AppWidgetProvider() {
             if (categorie == null) e.remove("cat_$id") else e.putString("cat_$id", categorie)
             if (projet == null) e.remove("proj_$id") else e.putString("proj_$id", projet)
             e.commit()
-            val g = AppWidgetManager.getInstance(ctx)
-            g.updateAppWidget(id, vues(ctx, id))
-            g.notifyAppWidgetViewDataChanged(intArrayOf(id), R.id.liste)
+            AppWidgetManager.getInstance(ctx).updateAppWidget(id, vues(ctx, id))
+            redessinerSansReseau(ctx, id)
         }
 
         private fun choisirOnglet(ctx: Context, id: Int, onglet: String) =
@@ -242,6 +250,8 @@ class Fabrique(private val ctx: Context, private val widgetId: Int) : RemoteView
     }
 
     private var lignes: List<Ligne> = emptyList()
+    /** Dernière liste lue : sert à redessiner tout de suite quand on replie une rubrique. */
+    private var derniers: List<Supabase.Item>? = null
 
     override fun onCreate() {}
     override fun onDestroy() {}
@@ -258,7 +268,9 @@ class Fabrique(private val ctx: Context, private val widgetId: Int) : RemoteView
             return
         }
         val heure = SimpleDateFormat("HH:mm", Locale.FRANCE)
-        val items = try {
+        val local = WidgetTaches.sansReseau.remove(widgetId)
+        val enMemoire = if (local) derniers ?: Cache.lire(ctx)?.let { runCatching { Supabase.analyser(it) }.getOrNull() } else null
+        val items = enMemoire ?: try {
             val l = Supabase.lireListe(ctx)
             WidgetTaches.indiquerHorsLigne(ctx, null)
             l
@@ -276,6 +288,7 @@ class Fabrique(private val ctx: Context, private val widgetId: Int) : RemoteView
             }
             Supabase.analyser(cache)
         }
+        derniers = items
         // Filtre catégorie / projet du widget, comme les pastilles de l'appli web.
         val cat = WidgetTaches.filtreCategorie(ctx, widgetId)
         val proj = WidgetTaches.filtreProjet(ctx, widgetId)
