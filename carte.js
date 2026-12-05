@@ -6,11 +6,24 @@
 // Pour retirer l'essai : supprimer carte.html, carte.js, carte.css et le bouton « Carte » d'app.js / index.html.
 import { createClient } from './vendor/supabase-js-2.45.4.js';
 import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
-import { rendreMarkdown, texteSimple, tempsDeLecture, ouvrirEcrivain, brancherImages } from './editeur.js?v=2';
+import { rendreMarkdown, texteSimple, tempsDeLecture, ouvrirEcrivain, brancherImages, brancherLiens, renommerLiens, creerNoteLiee, fermerEcrivain, cleTitre, liensDe } from './editeur.js?v=3';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_KEY);
 brancherImages(sb);
 const $ = (s) => document.querySelector(s);
+// Liens entre notes [[Titre]] : dans l'éditeur, un clic ouvre la note liée (ou la crée).
+brancherLiens({
+  notes: () => etat.items.filter((i) => TYPES_NOTES.includes(i.type)),
+  ouvrir: async (note, titre, { depuis = null } = {}) => {
+    if (!note) {
+      note = await creerNoteLiee(titre, trouver(depuis));
+      if (!note) { toast('Impossible de créer la note « ' + titre + ' ».'); return; }
+      etat.items.push(note);
+    }
+    await fermerEcrivain();
+    ouvrirNote(note);
+  },
+});
 const TYPES_NOTES = ['note', 'idee'];
 const TYPES_TACHE = ['tache', 'course'];
 const COULEURS = 8;
@@ -369,10 +382,97 @@ function dessinerNotes() {
     r.el.style.left = r.x + 'px';
     r.el.style.top = r.y + 'px';
   }
+  dessinerLiens();
   appliquerRecherche();
   majBoutonToutReduire();
   if (!etat.vue) toutVoir(); else appliquerVue();
 }
+
+// ---------- liens entre notes : de fins traits entre les notes qui se citent ([[Titre]]) ----------
+// Sans aucun lien, rien n'est dessiné. Une note cachée dans un sujet ou un groupe réduit est reliée à son nom
+// (trait en pointillés) ; plusieurs liens qui tombent au même endroit ne font qu'un trait, un peu plus épais.
+function pairesDeLiens() {
+  const notes = etat.items.filter((i) => TYPES_NOTES.includes(i.type));
+  const parTitre = new Map();
+  for (const n of notes) { const k = cleTitre(n.titre); if (k && !parTitre.has(k)) parTitre.set(k, n); }
+  const paires = new Map();
+  for (const n of notes) {
+    for (const k of liensDe(n.details || n.texte_brut)) {
+      const c = parTitre.get(k);
+      if (!c || c.id === n.id) continue;
+      const cleP = [n.id, c.id].sort().join('|');
+      if (!paires.has(cleP)) paires.set(cleP, { a: n.id, b: c.id });
+    }
+  }
+  return [...paires.values()];
+}
+/** Où relier une note sur la carte : sa carte, son titre dans un résumé, ou le nom du groupe / sujet réduit. */
+function ancreDe(id) {
+  const monde = $('#monde');
+  let el = monde.querySelector(`.note-carte[data-carte-id="${id}"], .titres li[data-carte-id="${id}"]`);
+  let cachee = !el || el.tagName === 'LI';
+  if (!el) {
+    const n = trouver(id);
+    if (!n) return null;
+    const rk = n.etat === 'a_trier' ? '§a_trier' : !cle(n.projet) ? '§sans' : 's:' + cle(n.projet);
+    const region = monde.querySelector(`.region[data-region="${CSS.escape(rk)}"]`);
+    if (!region) return null;
+    const zone = region.classList.contains('reduite') ? null
+      : region.querySelector(`.zone[data-zone="${CSS.escape(n.etat === 'a_trier' ? '' : cle(n.groupe))}"]`);
+    el = zone?.querySelector('h3 .nom') || region.querySelector('.region-nom h2');
+  }
+  let x = 0; let y = 0;
+  for (let e = el; e && e !== monde; e = e.offsetParent) { x += e.offsetLeft; y += e.offsetTop; }
+  return { el, cachee, x, y, w: el.offsetWidth, h: el.offsetHeight };
+}
+/** Point du bord d'une boîte, dans la direction d'un autre point. */
+function bord(b, vers) {
+  const cx = b.x + b.w / 2; const cy = b.y + b.h / 2;
+  const dx = vers.x - cx; const dy = vers.y - cy;
+  if (!dx && !dy) return { x: cx, y: cy };
+  const k = Math.min(dx ? (b.w / 2 + 4) / Math.abs(dx) : Infinity, dy ? (b.h / 2 + 4) / Math.abs(dy) : Infinity);
+  return { x: cx + dx * k, y: cy + dy * k };
+}
+function dessinerLiens() {
+  const monde = $('#monde');
+  monde.querySelector('.liens-notes')?.remove();
+  if (etat.mode !== 'notes') return;
+  const traits = new Map();
+  for (const p of pairesDeLiens()) {
+    const a = ancreDe(p.a); const b = ancreDe(p.b);
+    if (!a || !b || a.el === b.el || a.el.contains(b.el) || b.el.contains(a.el)) continue;
+    const k = [a, b].map((x) => x.x + ',' + x.y).sort().join('|');
+    const t = traits.get(k);
+    if (t) { t.n++; t.ids.push(p.a, p.b); } else traits.set(k, { a, b, n: 1, ids: [p.a, p.b] });
+  }
+  if (!traits.size) return;
+  const chemins = [...traits.values()].map(({ a, b, n, ids }) => {
+    const ca = { x: a.x + a.w / 2, y: a.y + a.h / 2 }; const cb = { x: b.x + b.w / 2, y: b.y + b.h / 2 };
+    const p = bord(a, cb); const q = bord(b, ca);
+    // Une légère courbe, plus douce qu'un trait droit.
+    const mx = (p.x + q.x) / 2; const my = (p.y + q.y) / 2;
+    const d = Math.hypot(q.x - p.x, q.y - p.y) || 1;
+    const c = { x: mx - ((q.y - p.y) / d) * d * 0.12, y: my + ((q.x - p.x) / d) * d * 0.12 };
+    return `<path d="M${p.x.toFixed(1)},${p.y.toFixed(1)} Q${c.x.toFixed(1)},${c.y.toFixed(1)} ${q.x.toFixed(1)},${q.y.toFixed(1)}"
+      class="${a.cachee || b.cachee ? 'vers-reduit' : ''}" style="--epaisseur:${Math.min(3, 1.2 + (n - 1) * 0.5)}" data-ids="${[...new Set(ids)].join(' ')}"/>`;
+  }).join('');
+  monde.insertAdjacentHTML('beforeend', `<svg class="liens-notes" aria-hidden="true">${chemins}</svg>`);
+}
+// Au survol d'une note, ses liens ressortent.
+$('#monde').addEventListener('pointerover', (e) => {
+  const svg = $('#monde .liens-notes');
+  if (!svg) return;
+  const id = e.target.closest?.('[data-carte-id]')?.dataset.carteId;
+  if (id === svg.dataset.survol) return;
+  svg.dataset.survol = id || '';
+  let un = false;
+  for (const p of svg.querySelectorAll('path')) {
+    const lie = !!id && p.dataset.ids.split(' ').includes(id);
+    p.classList.toggle('eclaire', lie);
+    un ||= lie;
+  }
+  svg.classList.toggle('survol', un);
+});
 
 /** Écarte les régions qui se chevauchent : celle qu'on vient de changer ne bouge pas,
  *  les autres se décalent juste assez (à droite ou en bas) pour lui laisser la place. */
@@ -631,6 +731,7 @@ document.addEventListener('pointermove', (e) => {
   else if (g.type === 'region') {
     g.el.style.left = g.x + dx / etat.vue.s + 'px';
     g.el.style.top = g.y + dy / etat.vue.s + 'px';
+    dessinerLiens();
   } else {
     g.fantome.style.transform = `translate(${e.clientX - g.dx}px, ${e.clientY - g.dy}px) rotate(1.5deg)`;
     marquerCible(g, e);
@@ -797,6 +898,7 @@ function ouvrirNote(item) {
   document.title = 'Carte · écriture';
   ecrivainOuvert = ouvrirEcrivain({
     libelleFin: 'Fermer',
+    id: item.id,
     titre: item.titre || '',
     details: texteDe(item),
     fermer: () => { ecrivainOuvert = null; document.title = titreAvant; charger(); },
@@ -810,6 +912,11 @@ function ouvrirNote(item) {
       const { error } = await sb.from('items').update(champs).eq('id', item.id);
       if (error) { toast('Enregistrement impossible : ' + error.message); return false; }
       await sb.from('journal').insert({ item_id: item.id, action: 'modifie', avant: ancien, apres: champs, par: 'appli' });
+      // Nouveau titre : les liens [[…]] des autres notes le suivent.
+      if (champs.titre && ancien.titre) {
+        const n = await renommerLiens(ancien.titre, champs.titre, item.id);
+        if (n) toast(n > 1 ? `Liens mis à jour dans ${n} notes.` : 'Lien mis à jour dans 1 note.');
+      }
       return true;
     },
   });
