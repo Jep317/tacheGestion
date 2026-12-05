@@ -7,6 +7,8 @@
     <color name="ligne">#2A2A2A</color>
     <color name="accent">#F0F0F0</color>
     <color name="accent_texte">#121212</color>
+    <!-- Fond discret du bandeau « Aujourd'hui » (ton papier, comme le style épuré). -->
+    <color name="fond_aujourdhui">#22211F</color>
     <color name="pale">#5C5C5C</color>
     <!-- Couleurs des catégories, dans leur ordre (comme l'appli PC). -->
     <color name="c0">#8AB4E8</color>

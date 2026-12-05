@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- En-tête d'une rubrique de tâches (Aujourd'hui, Maintenant…) : petites capitales espacées, comme sur PC.
+<!-- En-tête d'une rubrique de tâches (Aujourd'hui, Maintenant…) : capitales espacées (assez grandes pour se lire), comme sur PC.
      Repliable : toute la ligne (haute, facile à toucher) bascule. -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
@@ -11,7 +11,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:gravity="center_vertical"
-        android:minHeight="40dp"
+        android:minHeight="46dp"
         android:orientation="horizontal"
         android:paddingStart="2dp"
         android:paddingEnd="4dp">
@@ -22,11 +22,12 @@
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:ellipsize="end"
-            android:letterSpacing="0.12"
+            android:fontFamily="sans-serif-medium"
+            android:letterSpacing="0.08"
             android:maxLines="1"
             android:textAllCaps="true"
             android:textColor="@color/discret"
-            android:textSize="11sp" />
+            android:textSize="14sp" />
 
         <TextView
             android:id="@+id/compte"
@@ -34,6 +35,6 @@
             android:layout_height="wrap_content"
             android:layout_marginStart="8dp"
             android:textColor="@color/pale"
-            android:textSize="11sp" />
+            android:textSize="13sp" />
     </LinearLayout>
 </FrameLayout>

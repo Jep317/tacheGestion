@@ -381,6 +381,7 @@ class Fabrique(private val ctx: Context, private val widgetId: Int) : RemoteView
         return when (l) {
             is Ligne.Entete -> RemoteViews(ctx.packageName, when {
                 l.groupe -> R.layout.ligne_groupe
+                l.cle == "t:aujourdhui" -> R.layout.ligne_aujourdhui // grand titre serif sur fond papier
                 l.cle?.startsWith("s:") == true || l.cle == null && l.nom == "Notes et idées" -> R.layout.ligne_sujet // sujet de notes : titre en serif
                 else -> R.layout.ligne_entete
             }).apply {
