@@ -13,6 +13,13 @@ object Article {
     private val PUCE = Regex("""^\s*[-*•]\s+(.*)$""")
     private val NUMERO = Regex("""^\s*\d+[.)]\s+(.*)$""")
     private val TRAIT = Regex("""^(-{3,}|\*{3,})$""")
+    /** Image collée dans la note, seule sur sa ligne : « ![image](images/2026-12/xxx.webp) » (stockage privé) ou https://… */
+    private val IMAGE = Regex("""^!\[([^\]\n]*)\]\(((?:images/|https://)[^)\s]+)\)$""")
+    private val IMAGE_DANS_TEXTE = Regex("""!\[[^\]\n]*\]\([^)\s]*\)""")
+
+    /** Les images d'une note, dans l'ordre (chemins « images/… » ou adresses https). */
+    fun images(md: String?): List<String> = (md ?: "").replace("\r\n", "\n").split("\n")
+        .mapNotNull { IMAGE.find(it.trim())?.groupValues?.get(2) }
 
     private fun echap(t: String) = t.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
 
@@ -47,6 +54,8 @@ object Article {
         for (brute in md.replace("\r\n", "\n").split("\n")) {
             val l = brute.trimEnd()
             if (l.isBlank()) { fermer(); continue }
+            val img = IMAGE.find(l.trim())
+            if (img != null) { fermer(); out.append("<p><img src=\"").append(echap(img.groupValues[2])).append("\"></p>"); continue }
             val titre = TITRE.find(l)
             val cit = CITATION.find(l)
             val puce = PUCE.find(l)
@@ -74,8 +83,8 @@ object Article {
         return out.toString()
     }
 
-    fun mettreEnForme(md: String): CharSequence {
-        val s: Spanned = Html.fromHtml(html(md), Html.FROM_HTML_MODE_COMPACT)
+    fun mettreEnForme(md: String, images: Html.ImageGetter? = null): CharSequence {
+        val s: Spanned = Html.fromHtml(html(md), Html.FROM_HTML_MODE_COMPACT, images, null)
         // Html.fromHtml laisse des sauts de ligne en trop à la fin.
         var fin = s.length
         while (fin > 0 && s[fin - 1] == '\n') fin--
@@ -84,6 +93,7 @@ object Article {
 
     /** Le texte sans les marques (aperçu dans le widget). */
     fun texteSimple(md: String?): String = (md ?: "")
+        .replace(IMAGE_DANS_TEXTE, " ")
         .replace(Regex("""(?m)^\s{0,3}(#{1,3}|>|[-*•]|\d+[.)])\s+"""), "")
         .replace(Regex("""(?m)^(-{3,}|\*{3,})$"""), "")
         .replace(Regex("""\[([^\]]+)\]\([^)]+\)"""), "$1")

@@ -771,6 +771,33 @@ body.glisse-en-cours, body.glisse-en-cours * { cursor: grabbing !important; -web
 .article hr { border: 0; text-align: center; margin: 1.4em 0; }
 .article hr::before { content: "· · ·"; letter-spacing: .6em; color: var(--discret); }
 .note-liee .article { color: var(--discret); font-size: 14px; }
+/* Images collées dans les notes : toute la largeur de la colonne au plus, hauteur limitée ; clic = en grand. */
+.article .note-image { position: relative; margin: 1.1em 0; text-align: center; line-height: 0; }
+.article .note-image img {
+  display: inline-block; max-width: 100%; max-height: min(55vh, 520px); width: auto; height: auto;
+  border-radius: 4px; box-shadow: 0 0 0 1px var(--ligne); cursor: zoom-in; background: var(--survol);
+}
+.article .note-image img:not([src]) { width: 240px; height: 140px; }
+.note-liee .article .note-image img, .carte .article .note-image img { max-height: 220px; }
+.ecrivain-texte .note-image img { cursor: default; }
+.ecrivain-texte .note-image.envoi img { opacity: .55; }
+.ecrivain-texte:focus-within > .note-image:not(.actif) img { opacity: .75; }
+.retirer-image {
+  position: absolute; top: 6px; right: 6px; width: 28px; height: 28px; border-radius: 50%;
+  border: 0; background: rgba(0,0,0,.6); color: #fff; font: 18px/28px var(--ui); cursor: pointer;
+  opacity: 0; transition: opacity .15s;
+}
+.note-image:hover .retirer-image, .retirer-image:focus { opacity: 1; }
+@media (hover: none) { .retirer-image { opacity: .85; } }
+.visionneuse {
+  position: fixed; inset: 0; z-index: 100; background: rgba(0,0,0,.85);
+  display: flex; align-items: center; justify-content: center; cursor: zoom-out; padding: 24px;
+}
+.visionneuse img { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 4px; }
+.visionneuse-fermer {
+  position: absolute; top: 12px; right: 16px; border: 0; background: none; color: #fff;
+  font: 32px/1 var(--ui); cursor: pointer;
+}
 /* Éditeur plein écran (façon Calm Writer) */
 body.ecrivain-ouvert { overflow: hidden; }
 .ecrivain {

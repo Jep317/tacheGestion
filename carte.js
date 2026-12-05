@@ -6,9 +6,10 @@
 // Pour retirer l'essai : supprimer carte.html, carte.js, carte.css et le bouton « Carte » d'app.js / index.html.
 import { createClient } from './vendor/supabase-js-2.45.4.js';
 import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
-import { rendreMarkdown, texteSimple, tempsDeLecture, ouvrirEcrivain } from './editeur.js?v=1';
+import { rendreMarkdown, texteSimple, tempsDeLecture, ouvrirEcrivain, brancherImages } from './editeur.js?v=2';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_KEY);
+brancherImages(sb);
 const $ = (s) => document.querySelector(s);
 const TYPES_NOTES = ['note', 'idee'];
 const TYPES_TACHE = ['tache', 'course'];

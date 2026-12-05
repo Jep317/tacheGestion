@@ -2,9 +2,10 @@
 // l'appli ne fait qu'ajouter des éléments « à trier » et cocher ce qui est fait.
 import { createClient } from './vendor/supabase-js-2.45.4.js';
 import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
-import { rendreMarkdown, texteSimple, tempsDeLecture, ouvrirEcrivain } from './editeur.js?v=1';
+import { rendreMarkdown, texteSimple, tempsDeLecture, ouvrirEcrivain, brancherImages } from './editeur.js?v=2';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_KEY);
+brancherImages(sb);
 const $ = (s) => document.querySelector(s);
 
 const HORIZONS = [

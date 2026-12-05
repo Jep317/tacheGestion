@@ -41,6 +41,22 @@ private fun ouvrirAppliWeb(ctx: Context, parametres: String = "") {
     } catch (_: ActivityNotFoundException) {}
 }
 
+/** Images des notes déjà téléchargées (gardées tant que l'appli vit). */
+object ImagesNotes {
+    val cache = object : android.util.LruCache<String, android.graphics.Bitmap>(24 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: android.graphics.Bitmap) = value.byteCount
+    }
+
+    /** Décode en réduisant si l'image est bien plus large que l'écran. */
+    fun decoder(octets: ByteArray, largeurEcran: Int): android.graphics.Bitmap? {
+        val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        android.graphics.BitmapFactory.decodeByteArray(octets, 0, octets.size, o)
+        var r = 1
+        while (o.outWidth / (r * 2) >= largeurEcran) r *= 2
+        return android.graphics.BitmapFactory.decodeByteArray(octets, 0, octets.size, android.graphics.BitmapFactory.Options().apply { inSampleSize = r })
+    }
+}
+
 /** Petits textes partagés entre le widget et l'écran de détail. */
 object Details {
     fun meta(i: Supabase.Item): String {
@@ -465,9 +481,57 @@ class DetailActivity : Activity() {
         det.textSize = 17f
         det.setLineSpacing(0f, 1.3f)
         if (!md.isNullOrBlank()) {
-            det.text = Article.mettreEnForme(md)
+            det.text = articleAvecImages(det, md)
             det.movementMethod = android.text.method.LinkMovementMethod.getInstance()
+            // Images pas encore chargées : on les télécharge en fond, puis on réaffiche la note.
+            val manquantes = Article.images(md).filter { ImagesNotes.cache.get(it) == null }.distinct()
+            if (manquantes.isNotEmpty()) thread {
+                var une = false
+                for (src in manquantes) try {
+                    val b = ImagesNotes.decoder(Supabase.image(this, src), resources.displayMetrics.widthPixels)
+                    if (b != null) { ImagesNotes.cache.put(src, b); une = true }
+                } catch (_: Exception) {}
+                if (une) principal.post { if (!isFinishing && !isDestroyed) det.text = articleAvecImages(det, md) }
+            }
         }
+    }
+
+    /** Le texte de la note avec ses images à la largeur de l'écran (hauteur limitée) ; toucher une image l'agrandit. */
+    private fun articleAvecImages(det: TextView, md: String): CharSequence {
+        val largeur = (if (det.width > 0) det.width - det.totalPaddingLeft - det.totalPaddingRight
+                       else resources.displayMetrics.widthPixels - dp(40)).coerceAtLeast(dp(120))
+        val hauteurMax = (resources.displayMetrics.heightPixels * 0.5).toInt()
+        val getter = android.text.Html.ImageGetter { src ->
+            val b = ImagesNotes.cache.get(src)
+            if (b == null) android.graphics.drawable.ColorDrawable(0).apply { setBounds(0, 0, 1, 1) }
+            else android.graphics.drawable.BitmapDrawable(resources, b).apply {
+                var w = minOf(largeur, b.width * resources.displayMetrics.density.toInt().coerceAtLeast(1))
+                var h = w * b.height / b.width
+                if (h > hauteurMax) { h = hauteurMax; w = h * b.width / b.height }
+                setBounds(0, 0, w, h)
+            }
+        }
+        val texte = android.text.SpannableStringBuilder(Article.mettreEnForme(md, getter))
+        for (span in texte.getSpans(0, texte.length, android.text.style.ImageSpan::class.java)) {
+            val src = span.source ?: continue
+            texte.setSpan(object : android.text.style.ClickableSpan() {
+                override fun onClick(v: View) { ImagesNotes.cache.get(src)?.let { agrandirImage(it) } }
+                override fun updateDrawState(ds: android.text.TextPaint) {}
+            }, texte.getSpanStart(span), texte.getSpanEnd(span), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        return texte
+    }
+
+    private fun agrandirImage(b: android.graphics.Bitmap) {
+        val d = android.app.Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
+        val vue = android.widget.ImageView(this).apply {
+            setImageBitmap(b)
+            scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+            setBackgroundColor(0xFF000000.toInt())
+            setOnClickListener { d.dismiss() }
+        }
+        d.setContentView(vue)
+        d.show()
     }
 
     private fun afficherContenu(id: String, f: Supabase.Fiche) {
