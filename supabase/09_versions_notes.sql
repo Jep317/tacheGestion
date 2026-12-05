@@ -2,7 +2,7 @@
 -- Chaque fois qu'une note change (titre ou texte), l'état d'AVANT est gardé, mais au plus une fois
 -- toutes les 10 minutes : une session d'écriture (enregistrement auto toutes les 1,5 s) donne une version,
 -- pas des centaines. Vaut pour toutes les modifications : appli, panneau Windows, widget, tri de Claude.
--- On garde les 60 dernières versions de chaque note. Restaurer garde d'abord l'état actuel (rien ne se perd).
+-- Pas de nettoyage automatique pour l'instant (peu de volume). Restaurer garde d'abord l'état actuel (rien ne se perd).
 create table note_versions (
   id       bigint generated always as identity primary key,
   item_id  uuid not null references items(id) on delete cascade,
@@ -26,11 +26,8 @@ begin
     return new;
   end if;
   insert into public.note_versions (item_id, titre, details) values (old.id, old.titre, old.details);
-  delete from public.note_versions where id in (
-    select id from public.note_versions where item_id = old.id order by le desc offset 60);
   return new;
 end $$;
-revoke execute on function garder_version_note() from public, anon, authenticated;
 
 create trigger items_versions_notes after update of titre, details on items
   for each row
@@ -56,5 +53,4 @@ begin
             jsonb_build_object('titre', v.titre, 'details', v.details, 'restaure_version', v.le), 'jeremie');
   return query select coalesce(v.titre, cur.titre), v.details;
 end $$;
-revoke execute on function restaurer_version(bigint) from public, anon;
-grant execute on function restaurer_version(bigint) to authenticated;
+-- (restaurer_version vérifie est_autorise() elle-même.)

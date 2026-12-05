@@ -578,7 +578,7 @@ export function ouvrirEcrivain({ titre, details, enregistrer, fermer: quandFerme
 
 // ---------- historique des versions (façon Notion / Evernote) ----------
 // Les versions sont gardées par la base (table note_versions) : au plus une toutes les 10 minutes
-// d'écriture, les 60 dernières. Restaurer passe par restaurer_version(), qui garde d'abord l'état actuel.
+// d'écriture. Restaurer passe par restaurer_version(), qui garde d'abord l'état actuel.
 
 function dateVersion(d) {
   const j = new Date(); j.setHours(0, 0, 0, 0);
@@ -692,7 +692,7 @@ async function ouvrirHistorique(voile, noteId, actuel, appliquer) {
       ${extrait ? `<span class="historique-extrait">${echap(extrait)}</span>` : ''}
     </button></li>`;
   }).join('');
-  if (versions.length === 1) liste.insertAdjacentHTML('beforeend', '<li class="historique-vide">Pas encore d\'ancienne version. Une version est gardée à chaque session d\'écriture (au plus une toutes les 10 minutes) ; les 60 dernières sont conservées.</li>');
+  if (versions.length === 1) liste.insertAdjacentHTML('beforeend', '<li class="historique-vide">Pas encore d\'ancienne version. Une version est gardée à chaque session d\'écriture (au plus une toutes les 10 minutes).</li>');
   liste.addEventListener('click', (e) => {
     const b = e.target.closest('button[data-k]');
     if (!b) return;
