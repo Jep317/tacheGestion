@@ -282,15 +282,15 @@ function dessinerNotes() {
       contenu = groupes.map((g) => {
         const kz = 'z:' + r.cle + '>' + g.cle;
         const reduite = g.cle && etat.replies.has(kz);
-        return `<div class="zone${g.cle ? '' : ' libre'}${reduite ? ' reduite' : ''}" data-zone="${echap(g.cle)}" data-nom="${echap(g.nom)}" data-region="${echap(r.cle)}">
+        return `<div class="zone${g.cle ? '' : ' libre'}${reduite ? ' reduite' : ''}" data-zone="${echap(g.cle)}" data-n="${g.notes.length}" data-nom="${echap(g.nom)}" data-region="${echap(r.cle)}">
           ${g.nom ? `<h3>${plier(kz, g.nom)}<span class="nom">${echap(g.nom)}</span> <span class="compte">${g.notes.length}</span></h3>` : ''}
           ${reduite ? titres(g.notes, 4) : `<div class="zone-notes">${g.notes.map(htmlNote).join('')}</div>`}
         </div>`;
       }).join('');
     }
-    return `<section class="region${r.special ? ' ' + r.special : ''}${regionReduite ? ' reduite' : ''}" data-region="${echap(r.cle)}" data-nom="${echap(r.nom)}"
+    return `<section class="region${r.special ? ' ' + r.special : ''}${regionReduite ? ' reduite' : ''}" data-region="${echap(r.cle)}" data-n="${total}" data-nom="${echap(r.nom)}"
       style="--teinte: var(${r.couleur >= 0 ? '--c' + r.couleur : '--discret'})">
-      <header class="region-nom" title="Glisser pour déplacer · clic pour zoomer">
+      <header class="region-nom" title="Clic : réduire / agrandir · glisser : déplacer">
         ${plier(kr, r.nom)}<h2>${echap(r.nom)}</h2><span class="compte">${total}</span>
       </header>
       ${contenu}
@@ -321,8 +321,15 @@ function dessinerNotes() {
   for (const region of monde.querySelectorAll('.region')) {
     const tete = region.querySelector('.region-nom');
     const zones = [...region.querySelectorAll('.zone')].map((el) => ({ el, w: el.offsetWidth, h: el.offsetHeight }));
+    // Vu de loin, le nom d'un groupe grossit sans déborder sur le groupe voisin.
+    for (const z of zones) {
+      const h3 = z.el.querySelector('h3');
+      if (h3) z.el.style.setProperty('--max-nom', Math.max(1, z.w / Math.max(1, h3.scrollWidth)).toFixed(2));
+    }
     const aire = zones.reduce((s, z) => s + (z.w + 24) * (z.h + 24), 0);
-    const ordre = [...zones].sort((a, b) => (b.el.classList.contains('libre') - a.el.classList.contains('libre')) || b.h - a.h);
+    // Ordre fixe (nombre de notes), pour que réduire ou agrandir un groupe ne chamboule pas les autres.
+    const ordre = [...zones].sort((a, b) => (b.el.classList.contains('libre') - a.el.classList.contains('libre'))
+      || b.el.dataset.n - a.el.dataset.n || (a.el.dataset.nom || '').localeCompare(b.el.dataset.nom || '', 'fr'));
     const taille = empiler(ordre, Math.sqrt(aire * 1.6), 24);
     const haut = tete.offsetHeight + 10;
     for (const z of zones) { z.el.style.left = PAD + z.x + 'px'; z.el.style.top = PAD + haut + z.y + 'px'; }
@@ -338,7 +345,9 @@ function dessinerNotes() {
   const vue = $('#vue-carte-notes');
   const ratio = Math.max(1, vue.clientWidth / Math.max(1, vue.clientHeight));
   const aire = rectsRegions.reduce((s, r) => s + (r.w + 40) * (r.h + 40), 0);
-  const ordre = [...rectsRegions].sort((a, b) => (b.cle === '§a_trier') - (a.cle === '§a_trier') || b.w * b.h - a.w * a.h);
+  // Ordre fixe aussi pour les régions : « À trier », puis les sujets qui ont le plus de notes.
+  const ordre = [...rectsRegions].sort((a, b) => (b.cle === '§a_trier') - (a.cle === '§a_trier')
+    || b.el.dataset.n - a.el.dataset.n || a.el.dataset.nom.localeCompare(b.el.dataset.nom, 'fr'));
   empiler(ordre, Math.sqrt(aire * ratio) * 1.05, 40);
   for (const r of rectsRegions) {
     const p = etat.positions[r.cle];
@@ -407,12 +416,38 @@ document.addEventListener('click', (e) => {
   const b = e.target.closest('[data-plier]');
   if (!b) return;
   e.stopPropagation();
-  const k = b.dataset.plier;
-  etat.replies.has(k) ? etat.replies.delete(k) : etat.replies.add(k);
+  basculer(b.dataset.plier, b.closest('.zone:not(.resume)') || b.closest('.region'));
+});
+/** Réduit ou agrandit, sans perdre de vue ce qu'on vient d'ouvrir : l'élément cliqué garde sa place à l'écran,
+ *  et s'il ne tient plus dans l'écran une fois agrandi, la carte se recadre dessus (sans zoomer plus qu'avant). */
+function basculer(k, el) {
+  const avant = el?.getBoundingClientRect();
+  const agrandir = etat.replies.has(k);
+  agrandir ? etat.replies.delete(k) : etat.replies.add(k);
   enregistrerReplies();
   dessinerNotes();
   majBoutonToutReduire();
-});
+  if (!avant || !etat.vue) return;
+  const region = k.startsWith('r:') ? k.slice(2) : k.slice(2).split('>')[0];
+  const zone = k.startsWith('z:') ? k.slice(k.indexOf('>') + 1) : null;
+  const sel = `.region[data-region="${CSS.escape(region)}"]` + (zone !== null ? ` .zone[data-zone="${CSS.escape(zone)}"]` : '');
+  const nouveau = document.querySelector('#monde ' + sel);
+  if (!nouveau) return;
+  const apres = nouveau.getBoundingClientRect();
+  etat.vue.x += avant.left - apres.left;
+  etat.vue.y += avant.top - apres.top;
+  appliquerVue();
+  if (!agrandir) return;
+  const vue = $('#vue-carte-notes').getBoundingClientRect();
+  const r = nouveau.getBoundingClientRect();
+  if (r.right > vue.right || r.bottom > vue.bottom || r.left < vue.left || r.top < vue.top) {
+    const s = etat.vue.s;
+    const cadreRegion = nouveau.closest('.region');
+    const x = cadreRegion.offsetLeft + (nouveau === cadreRegion ? 0 : nouveau.offsetLeft);
+    const y = cadreRegion.offsetTop + (nouveau === cadreRegion ? 0 : nouveau.offsetTop);
+    cadrer({ x, y, w: nouveau.offsetWidth, h: nouveau.offsetHeight }, s);
+  }
+}
 function regionsReduites() { return [...document.querySelectorAll('#monde .region')].every((r) => etat.replies.has('r:' + r.dataset.region)); }
 function majBoutonToutReduire() { $('#btn-tout-reduire').textContent = regionsReduites() ? 'Tout agrandir' : 'Tout réduire'; }
 $('#btn-tout-reduire').addEventListener('click', () => {
@@ -453,7 +488,7 @@ document.addEventListener('pointerdown', (e) => {
     else if (tete) {
       const region = tete.closest('.region');
       glisse = { ...base, type: 'region', el: region, x: region.offsetLeft, y: region.offsetTop };
-    } else glisse = { ...base, type: 'fond', vx: etat.vue.x, vy: etat.vue.y };
+    } else glisse = { ...base, type: 'fond', vx: etat.vue.x, vy: etat.vue.y, titre: e.target.closest('.zone h3') };
   } else {
     const t = e.target.closest('.tache-carte');
     if (!t || e.target.closest('.case, .sous')) return;
@@ -548,7 +583,12 @@ function finirGlisse(e, annule = false) {
     // Un simple clic.
     if (g.type === 'note' && g.item) ouvrirNote(g.item);
     else if (g.type === 'tache' && g.item) montrerApercu(g.item);
-    else if (g.type === 'region') zoomerSurRegion(g.el);
+    // Clic sur le nom d'un sujet ou d'un groupe : réduire / agrandir (comme les rubriques du widget).
+    else if (g.type === 'region') basculer('r:' + g.el.dataset.region, g.el);
+    else if (g.type === 'fond' && g.titre) {
+      const z = g.titre.closest('.zone');
+      basculer('z:' + z.dataset.region + '>' + z.dataset.zone, z);
+    }
     return;
   }
   if (annule) { dessiner(); return; }
@@ -561,10 +601,6 @@ function finirGlisse(e, annule = false) {
 document.addEventListener('pointerup', (e) => finirGlisse(e));
 document.addEventListener('pointercancel', (e) => finirGlisse(e, true));
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && glisse) finirGlisse(null, true); });
-
-function zoomerSurRegion(el) {
-  cadrer({ x: el.offsetLeft, y: el.offsetTop, w: el.offsetWidth, h: el.offsetHeight }, 1);
-}
 
 /** Note lâchée sur une zone (groupe) ou sur une région (sujet, sans groupe). */
 function rangerNote(item, cible) {
