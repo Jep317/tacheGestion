@@ -216,3 +216,12 @@ export function rappelsAProgrammer(items, rappels, vus, maintenant) {
   }
   return res;
 }
+
+// ---------- dictée ----------
+/** Met bout à bout deux morceaux dictés : point entre les phrases, majuscule au début de chacune. */
+export function joindre(a, b) {
+  a = a.trimEnd(); b = b.trim();
+  if (!b) return a;
+  if (!a) return b.charAt(0).toUpperCase() + b.slice(1);
+  return a + (/[.!?…]$/.test(a) ? ' ' : '. ') + b.charAt(0).toUpperCase() + b.slice(1);
+}

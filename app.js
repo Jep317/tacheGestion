@@ -3,6 +3,8 @@
 import { sb, $, lire, ecrire, toast } from './commun.js?v=1';
 import { SUPABASE_URL } from './config.js';
 import { brancherNotifications, planifierRappels, demanderPermission } from './notifications.js?v=1';
+import { brancherDictee } from './dictee.js?v=1';
+import { boutonsPanneau } from './panneau.js?v=1';
 import { echap, aujourdhui, isoJour, dateDe, jourSemaine, ajouterJours, heureCourte, minutesDe, UNITES, texteRecurrence, premiereDate, respecte, RANGS_HORIZON, horizonSelonEcheance, calculerDeplacement, echoInutile } from './logique.js?v=2';
 import { rendreMarkdown, texteSimple, tempsDeLecture, ouvrirEcrivain, brancherImages, brancherLiens, retroliens, renommerLiens, creerNoteLiee, fermerEcrivain, cleTitre, liensDe } from './editeur.js?v=4';
 
@@ -2045,77 +2047,16 @@ $('#suggestions').addEventListener('click', async (e) => {
   if (await ajouterArticles(b.dataset.article)) { saisie.value = ''; ajusterHauteur(); afficherSuggestions(); }
 });
 
-const Reconnaissance = window.SpeechRecognition || window.webkitSpeechRecognition;
-let reco = null;
-const micro = $('#btn-micro');
-if (!Reconnaissance) micro.hidden = true;
-
-// Dictée longue : le navigateur coupe la reconnaissance à chaque pause ; on la relance tant que
-// Jérémie n'a pas retouché le micro (ou envoyé), et on met les morceaux bout à bout.
-let dicteeVoulue = false;
-let dicteeAcquis = '';
-let dicteeDerniereParole = 0;
-const DICTEE_SILENCE_MAX = 3 * 60 * 1000; // arrêt tout seul après 3 minutes sans un mot
-
-function joindre(a, b) {
-  a = a.trimEnd(); b = b.trim();
-  if (!b) return a;
-  if (!a) return b.charAt(0).toUpperCase() + b.slice(1);
-  return a + (/[.!?…]$/.test(a) ? ' ' : '. ') + b.charAt(0).toUpperCase() + b.slice(1);
-}
-
-function demarrerDictee() {
-  if (!Reconnaissance || reco) return;
-  dicteeVoulue = true;
-  dicteeAcquis = saisie.value;
-  dicteeDerniereParole = Date.now();
-  micro.classList.add('ecoute');
-  micro.title = 'Terminer la dictée';
-  toast('J’écoute… parle aussi longtemps que tu veux, retouche 🎤 pour finir.');
-  ecouterMorceau();
-}
-
-function ecouterMorceau() {
-  reco = new Reconnaissance();
-  reco.lang = 'fr-FR';
-  reco.interimResults = true;
-  reco.continuous = false; // plus fiable sur Android (pas de phrases en double) ; la relance fait le reste
-  let morceau = '';
-  reco.onresult = (ev) => {
-    let fini = '', provisoire = '';
-    for (const r of ev.results) (r.isFinal ? (fini += r[0].transcript + ' ') : (provisoire += r[0].transcript));
-    morceau = (fini + provisoire).trim();
-    dicteeDerniereParole = Date.now();
-    saisie.value = joindre(dicteeAcquis, morceau);
-    sourceSaisie = 'vocal';
-    ajusterHauteur();
-  };
-  reco.onerror = (ev) => {
-    if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed' || ev.error === 'audio-capture') {
-      dicteeVoulue = false;
-      toast('Dictée impossible : ' + ev.error);
-    } else if (ev.error !== 'no-speech' && ev.error !== 'aborted' && ev.error !== 'network') {
-      toast('Dictée : ' + ev.error);
-    }
-  };
-  reco.onend = () => {
-    dicteeAcquis = joindre(dicteeAcquis, morceau);
-    reco = null;
-    if (dicteeVoulue && Date.now() - dicteeDerniereParole < DICTEE_SILENCE_MAX && !document.hidden) {
-      setTimeout(() => { if (dicteeVoulue && !reco) ecouterMorceau(); }, 150);
-      return;
-    }
-    dicteeVoulue = false;
-    micro.classList.remove('ecoute');
-    micro.title = 'Dicter';
-    saisie.value = dicteeAcquis;
-    ajusterHauteur();
-    saisie.focus();
-  };
-  try { reco.start(); } catch { reco = null; dicteeVoulue = false; micro.classList.remove('ecoute'); }
-}
-function arreterDictee() { dicteeVoulue = false; if (reco) reco.stop(); }
-micro.addEventListener('click', () => (reco ? arreterDictee() : demarrerDictee()));
+// Dictée longue (dictee.js) : le texte dicté arrive dans le champ d'ajout, marqué « vocal ».
+const dictee = brancherDictee({
+  champ: saisie,
+  bouton: $('#btn-micro'),
+  message: toast,
+  surTexte: () => { sourceSaisie = 'vocal'; ajusterHauteur(); },
+  surFin: ajusterHauteur,
+});
+function demarrerDictee() { dictee.demarrer(); }
+function arreterDictee() { dictee.arreter(); }
 
 // ?item=<id> (bouton « Échéance, répéter… » de l'appli Android) : ouvre directement le détail de la tâche.
 let itemDemande = new URLSearchParams(location.search).get('item');
@@ -2162,56 +2103,8 @@ if (BUREAU) setInterval(() => { charger(); }, 15 * 60 * 1000);
 let jourAffiche = aujourdhui();
 setInterval(() => { if (aujourdhui() !== jourAffiche) { jourAffiche = aujourdhui(); if (abonnement) charger(); } }, 5 * 60 * 1000);
 
-// Panneau Windows (appli « MesTaches », version 1.1.2 et suivantes) : un bouton pour masquer le panneau.
-// Le panneau intercepte l'ouverture de « taches://masquer » ; Ctrl+Alt+T le rappelle.
-if (/TachesPanneau\//.test(navigator.userAgent) && !new URLSearchParams(location.search).has('ecrire')) {
-  const masquer = document.createElement('button');
-  masquer.className = 'btn-masquer';
-  masquer.type = 'button';
-  masquer.title = 'Masquer (Ctrl+Alt+T pour revenir)';
-  masquer.setAttribute('aria-label', 'Masquer le panneau');
-  masquer.textContent = '—';
-  masquer.addEventListener('click', () => window.open('taches://masquer'));
-  document.body.append(masquer);
-  // Cadenas (panneau 2 et suivants) : verrouille ou libère la position du panneau.
-  if (/TachesPanneau\/([2-9]|\d\d)/.test(navigator.userAgent)) {
-    const verrou = document.createElement('button');
-    verrou.className = 'btn-verrou';
-    verrou.type = 'button';
-    verrou.title = 'Verrouiller / déverrouiller la position';
-    verrou.setAttribute('aria-label', 'Verrouiller la position du panneau');
-    verrou.addEventListener('click', () => window.open('taches://verrou'));
-    document.body.append(verrou);
-  }
-  // Panneau 3 et suivants : deux boutons, « masquer complètement » (✕) et « réduire » en petite barre (—).
-  // En petite barre, le panneau ajoute .reduit au body : on ne montre plus que la barre, sans aucune tâche.
-  if (/TachesPanneau\/([3-9]|\d\d)/.test(navigator.userAgent)) {
-    masquer.textContent = '✕';
-    masquer.title = 'Masquer complètement (Ctrl+Alt+T pour revenir)';
-    const reduire = document.createElement('button');
-    reduire.className = 'btn-reduire';
-    reduire.type = 'button';
-    reduire.title = 'Réduire en petite barre';
-    reduire.setAttribute('aria-label', 'Réduire le panneau en petite barre');
-    reduire.textContent = '—';
-    reduire.addEventListener('click', () => window.open('taches://reduire'));
-    document.body.append(reduire);
-    const barre = document.createElement('div');
-    barre.className = 'barre-reduite';
-    barre.innerHTML = '<span class="poignee">Tâches</span>' +
-      '<button type="button" class="agrandir" title="Agrandir" aria-label="Agrandir le panneau">▢</button>' +
-      '<button type="button" class="fermer" title="Masquer complètement" aria-label="Masquer le panneau">✕</button>';
-    barre.querySelector('.agrandir').addEventListener('click', () => window.open('taches://agrandir'));
-    barre.querySelector('.fermer').addEventListener('click', () => window.open('taches://masquer'));
-    // Position verrouillée : la barre ne se déplace plus, un clic sur « Tâches » rouvre le panneau.
-    barre.querySelector('.poignee').addEventListener('click', () => {
-      if (document.body.classList.contains('verrouille')) window.open('taches://agrandir');
-    });
-    document.body.append(barre);
-    document.body.classList.add('panneau3');
-  }
-  document.body.classList.add('panneau');
-}
+// Boutons du panneau Windows (masquer, verrouiller, réduire) : panneau.js.
+if (!new URLSearchParams(location.search).has('ecrire')) boutonsPanneau();
 
 // ---------- rangées de pastilles (catégories, projets) : défilement à la molette et en faisant glisser ----------
 // Quand il y a trop de pastilles, la rangée défile : molette (verticale ou horizontale), clic maintenu

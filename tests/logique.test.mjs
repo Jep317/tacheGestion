@@ -190,3 +190,11 @@ test('rappelsAProgrammer : prochaines 24 h, éléments ouverts, jamais deux fois
   assert.equal(res[2].delai, 0); // passé depuis 30 min : tout de suite
   assert.equal(res[1].item, null);
 });
+
+test('joindre : morceaux de dictée mis bout à bout', async () => {
+  const { joindre } = await import('../logique.js');
+  assert.equal(joindre('', 'acheter du pain'), 'Acheter du pain');
+  assert.equal(joindre('Acheter du pain', 'appeler maman'), 'Acheter du pain. Appeler maman');
+  assert.equal(joindre('Fini ?', 'oui'), 'Fini ? Oui');
+  assert.equal(joindre('Texte  ', '   '), 'Texte');
+});
