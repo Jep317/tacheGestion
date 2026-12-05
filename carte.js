@@ -23,7 +23,7 @@ const etat = {
   recherche: '',
   vue: null, // { x, y, s } : déplacement et zoom de la carte des notes
   positions: JSON.parse(lire('carte.positions') || '{}'),
-  disposition: {}, // pendant la visite : place actuelle de chaque région (pour ne rien chambouler en réduisant / agrandissant)
+  disposition: {}, // pendant la visite : place de base de chaque région (pour ne rien chambouler en réduisant / agrandissant)
   fixe: null,
   replies: new Set(JSON.parse(lire('carte.replies') || '[]')),
   ouvertsIci: new Set(), // grosses collections ouvertes pendant cette visite (sinon elles restent réduites) // régions ('r:…') et groupes ('z:…') réduits // régions placées à la main : cle -> { x, y }
@@ -254,6 +254,7 @@ function htmlNote(n) {
   if (n.parent_id) tags.push(`<span class="tag" title="Attachée à une tâche">📎 ${echap(libelle(trouver(n.parent_id)) || 'tâche')}</span>`);
   if (n.details) tags.push(`<span class="lecture">${tempsDeLecture(n.details)} min</span>`);
   return `<article class="note-carte${n.titre ? '' : ' brute'}" data-carte-id="${n.id}" tabindex="0">
+    <button type="button" class="suppr-note" data-supprimer="${n.id}" title="Supprimer la note" aria-label="Supprimer la note">🗑</button>
     ${n.titre ? `<h4>${echap(n.titre)}</h4>` : ''}
     ${extrait ? `<p>${echap(extrait)}${texteDe(n).length > 320 ? '…' : ''}</p>` : n.titre ? '' : `<p>${echap(n.texte_brut || '')}</p>`}
     ${tags.length ? `<div class="meta">${tags.join('')}</div>` : ''}
@@ -267,7 +268,7 @@ function dessinerNotes() {
   const plier = (k, nom) => `<button type="button" class="plier" data-plier="${echap(k)}" aria-expanded="${!etat.replies.has(k)}"
     title="${etat.replies.has(k) ? 'Agrandir' : 'Réduire'} « ${echap(nom)} »">${etat.replies.has(k) ? '▸' : '▾'}</button>`;
   // Réduit : juste quelques titres, pour garder une carte d'ensemble lisible.
-  const titres = (notes, n) => `<ul class="titres">${notes.slice(0, n).map((x) => `<li>${echap(libelle(x) || '…')}</li>`).join('')}
+  const titres = (notes, n) => `<ul class="titres">${notes.slice(0, n).map((x) => `<li data-carte-id="${x.id}">${echap(libelle(x) || '…')}</li>`).join('')}
     ${notes.length > n ? `<li class="plus">+ ${notes.length - n}</li>` : ''}</ul>`;
   monde.innerHTML = regions.map((r) => {
     const groupes = [...r.groupes.values()].sort((a, b) => (!!a.cle - !!b.cle) || a.nom.localeCompare(b.nom, 'fr'));
@@ -288,7 +289,8 @@ function dessinerNotes() {
         if (g.cle) reduireSiGrosse(kz, g.notes.length);
         const reduite = g.cle && etat.replies.has(kz);
         return `<div class="zone${g.cle ? '' : ' libre'}${reduite ? ' reduite' : ''}" data-zone="${echap(g.cle)}" data-n="${g.notes.length}" data-nom="${echap(g.nom)}" data-region="${echap(r.cle)}">
-          ${g.nom ? `<h3>${plier(kz, g.nom)}<span class="nom">${echap(g.nom)}</span> <span class="compte">${g.notes.length}</span></h3>` : ''}
+          ${g.nom ? `<h3>${plier(kz, g.nom)}<span class="nom">${echap(g.nom)}</span> <span class="compte">${g.notes.length}</span>
+            <button type="button" class="ajout-note" data-ajouter-sujet="${echap(r.special === 'sans' ? '' : r.nom)}" data-ajouter-groupe="${echap(g.nom)}" title="Nouvelle note dans « ${echap(g.nom)} »" aria-label="Nouvelle note">＋</button></h3>` : ''}
           ${reduite ? titres(g.notes, 4) : `<div class="zone-notes">${g.notes.map(htmlNote).join('')}</div>`}
         </div>`;
       }).join('');
@@ -297,6 +299,7 @@ function dessinerNotes() {
       style="--teinte: var(${r.couleur >= 0 ? '--c' + r.couleur : '--discret'})">
       <header class="region-nom" title="Clic : réduire / agrandir · glisser : déplacer">
         ${plier(kr, r.nom)}<h2>${echap(r.nom)}</h2><span class="compte">${total}</span>
+        ${r.special === 'a-trier' ? '' : `<button type="button" class="ajout-note" data-ajouter-sujet="${echap(r.special === 'sans' ? '' : r.nom)}" data-ajouter-groupe="" title="Nouvelle note dans « ${echap(r.nom)} »" aria-label="Nouvelle note">＋</button>`}
       </header>
       ${contenu}
     </section>`;
@@ -460,7 +463,9 @@ document.addEventListener('click', (e) => {
 function basculer(k, el) {
   const avant = el?.getBoundingClientRect();
   // On fige la place actuelle de chaque sujet : seul ce qui gêne sera poussé.
-  for (const r of document.querySelectorAll('#monde .region')) etat.disposition[r.dataset.region] = { x: r.offsetLeft, y: r.offsetTop };
+  // La place « de base » de chaque sujet est retenue une fois : un sujet poussé pour en laisser agrandir un autre
+  // y revient quand l'autre est réduit.
+  for (const r of document.querySelectorAll('#monde .region')) etat.disposition[r.dataset.region] ??= { x: r.offsetLeft, y: r.offsetTop };
   etat.fixe = k.startsWith('r:') ? k.slice(2) : k.slice(2).split('>')[0];
   const agrandir = etat.replies.has(k);
   agrandir ? etat.replies.delete(k) : etat.replies.add(k);
@@ -590,6 +595,20 @@ function marquerCible(g, e) {
     if (zone && zone.dataset.region !== '§a_trier') cible = zone;
     else if (region && region.dataset.region !== '§a_trier') cible = region;
   } else cible = sous?.closest('.case-frise') || null;
+  // Note : on vise aussi une place précise dans le groupe (avant ou après la note survolée).
+  if (g.type === 'note') {
+    const voisine = sous?.closest('.note-carte, .titres li[data-carte-id]');
+    let place = null;
+    if (voisine && cible?.contains(voisine) && voisine.dataset.carteId !== g.item?.id) {
+      const r = voisine.getBoundingClientRect();
+      place = { id: voisine.dataset.carteId, apres: e.clientY > r.top + r.height / 2, el: voisine };
+    }
+    if (g.place?.el !== place?.el || g.place?.apres !== place?.apres) {
+      g.place?.el.classList.remove('inserer-avant', 'inserer-apres');
+      place?.el.classList.add(place.apres ? 'inserer-apres' : 'inserer-avant');
+    }
+    g.place = place;
+  }
   if (cible !== g.cible) {
     g.cible?.classList.remove('cible');
     cible?.classList.add('cible');
@@ -622,6 +641,7 @@ function finirGlisse(e, annule = false) {
   g.fantome?.remove();
   g.el?.classList.remove('soulevee', 'deplacee');
   g.cible?.classList.remove('cible');
+  g.place?.el.classList.remove('inserer-avant', 'inserer-apres');
   if (!g.actif) {
     if (annule) return;
     // Un simple clic.
@@ -640,7 +660,7 @@ function finirGlisse(e, annule = false) {
     etat.positions[g.el.dataset.region] = { x: g.el.offsetLeft, y: g.el.offsetTop };
     if (Object.keys(etat.disposition).length) etat.disposition[g.el.dataset.region] = etat.positions[g.el.dataset.region];
     ecrire('carte.positions', JSON.stringify(etat.positions));
-  } else if (g.type === 'note' && g.cible && g.item) rangerNote(g.item, g.cible);
+  } else if (g.type === 'note' && g.cible && g.item) rangerNote(g.item, g.cible, g.place);
   else if (g.type === 'tache' && g.cible && g.item) deplacerTache(g.item, g.cible);
 }
 document.addEventListener('pointerup', (e) => finirGlisse(e));
@@ -648,7 +668,7 @@ document.addEventListener('pointercancel', (e) => finirGlisse(e, true));
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && glisse) finirGlisse(null, true); });
 
 /** Note lâchée sur une zone (groupe) ou sur une région (sujet, sans groupe). */
-function rangerNote(item, cible) {
+function rangerNote(item, cible, place) {
   const regionCle = cible.dataset.region;
   const regionEl = cible.closest('.region') || cible;
   const nomSujet = regionCle === '§sans' ? null : regionEl.dataset.nom;
@@ -657,9 +677,47 @@ function rangerNote(item, cible) {
   const champs = {};
   if (cle(item.projet) !== cle(nomSujet) || item.etat === 'a_trier') champs.projet = nomSujet;
   if (cle(item.groupe) !== cle(nomGroupe) || 'projet' in champs) champs.groupe = nomGroupe;
-  if (cle(champs.projet ?? item.projet) === cle(item.projet) && cle(champs.groupe ?? item.groupe) === cle(item.groupe)) return;
-  const message = nomGroupe ? `Rangée dans « ${nomSujet} › ${nomGroupe} ».` : nomSujet ? `Rangée dans « ${nomSujet} ».` : 'Retirée de son sujet.';
-  modifier(item, champs, 'projet' in champs ? 'projet_change' : 'groupe_change', message);
+  const changeDeGroupe = Object.keys(champs).length > 0;
+  // Nouvel ordre des notes du groupe d'arrivée (items.ordre, de 1 à n) : la note va à la place visée, sinon à la fin.
+  const memeGroupe = (n) => n.id !== item.id && TYPES_NOTES.includes(n.type) && n.etat !== 'a_trier'
+    && (regionCle === '§sans' ? !cle(n.projet) : cle(n.projet) === cle(nomSujet)) && cle(n.groupe) === cle(nomGroupe);
+  const liste = etat.items.filter(memeGroupe);
+  let pos = liste.length;
+  if (place) { const k = liste.findIndex((n) => n.id === place.id); if (k >= 0) pos = k + (place.apres ? 1 : 0); }
+  if (!changeDeGroupe && !place) return;
+  liste.splice(pos, 0, item);
+  const changes = [];
+  liste.forEach((n, k) => {
+    const c = n === item ? { ...champs } : {};
+    if (n.ordre !== k + 1) c.ordre = k + 1;
+    if (Object.keys(c).length) changes.push({ n, c, avant: Object.fromEntries(Object.keys(c).map((x) => [x, n[x] ?? null])) });
+  });
+  if (!changes.length) return;
+  const message = !changeDeGroupe ? 'Ordre modifié.'
+    : nomGroupe ? `Rangée dans « ${nomSujet} › ${nomGroupe} ».` : nomSujet ? `Rangée dans « ${nomSujet} ».` : 'Retirée de son sujet.';
+  appliquerChanges(changes, 'c', item, changeDeGroupe ? ('projet' in champs ? 'projet_change' : 'groupe_change') : 'deplace', message);
+}
+
+/** Applique plusieurs changements (tout de suite à l'écran, puis dans la base), avec « Annuler ». */
+async function appliquerChanges(changes, champ, item, action, message) {
+  const trier = () => etat.items.sort((a, b) => (a.ordre ?? 1e9) - (b.ordre ?? 1e9) || (a.cree_le || '').localeCompare(b.cree_le || ''));
+  for (const x of changes) Object.assign(x.n, x[champ]);
+  trier();
+  dessiner();
+  const res = await Promise.all(changes.map((x) => sb.from('items').update(x[champ]).eq('id', x.n.id)));
+  const err = res.find((r) => r.error);
+  if (err) { toast('Modification impossible : ' + err.error.message); charger(); return; }
+  const principal = changes.find((x) => x.n === item);
+  if (champ === 'c') await journal(item.id, action, principal?.avant || {}, principal?.c || {});
+  if (champ === 'avant') return;
+  toast(message, {
+    nom: 'Annuler',
+    faire: async () => {
+      await appliquerChanges(changes, 'avant', item);
+      await journal(item.id, action, principal?.c || {}, { ...(principal?.avant || {}), annule: true });
+      charger();
+    },
+  });
 }
 
 // ---------- ouvrir une note : l'éditeur plein écran de l'appli ----------
@@ -686,6 +744,71 @@ function ouvrirNote(item) {
     },
   });
 }
+
+// ---------- ajouter une note (dans un sujet / groupe, ou à trier) ----------
+// La note n'est créée qu'au premier mot écrit. Rangée dans un sujet et titrée : prête (« a_faire ») ;
+// sinon « à trier », et Claude lui donnera titre et sujet au prochain tri.
+function nouvelleNote(projet, groupe) {
+  let item = null;
+  const titreAvant = document.title;
+  document.title = 'Carte · écriture';
+  ecrivainOuvert = ouvrirEcrivain({
+    libelleFin: 'Fermer',
+    titre: '',
+    details: '',
+    fermer: () => { ecrivainOuvert = null; document.title = titreAvant; charger(); },
+    enregistrer: async (v) => {
+      const titre = (v.titre || '').trim() || null;
+      const details = v.details || null;
+      if (!item) {
+        if (!titre && !details) return true;
+        const ligne = { texte_brut: titre || texteSimple(details).slice(0, 200), titre, details, type: 'note', source: 'app', projet: projet || null, groupe: groupe || null };
+        if (projet && titre) ligne.etat = 'a_faire';
+        const { data, error } = await sb.from('items').insert(ligne).select('id').single();
+        if (error) { toast('Ajout impossible : ' + error.message); return false; }
+        item = { ...ligne, id: data.id };
+        await sb.from('journal').insert({ item_id: item.id, action: 'cree', avant: null, apres: { projet: ligne.projet, groupe: ligne.groupe }, par: 'jeremie' });
+        return true;
+      }
+      const champs = { titre, details };
+      if (projet && titre && item.etat !== 'a_faire') champs.etat = 'a_faire';
+      Object.assign(item, champs);
+      const { error } = await sb.from('items').update(champs).eq('id', item.id);
+      if (error) { toast('Enregistrement impossible : ' + error.message); return false; }
+      return true;
+    },
+  });
+}
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-ajouter-sujet]');
+  if (!b) return;
+  e.stopPropagation();
+  nouvelleNote(b.dataset.ajouterSujet, b.dataset.ajouterGroupe);
+}, true);
+$('#btn-nouvelle-note').addEventListener('click', () => nouvelleNote('', ''));
+
+// ---------- supprimer une note (comme dans l'appli : elle passe « abandonnée », avec Annuler) ----------
+document.addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-supprimer]');
+  if (!b) return;
+  e.stopPropagation();
+  const item = trouver(b.dataset.supprimer);
+  if (!item) return;
+  const avant = item.etat;
+  etat.items = etat.items.filter((i) => i !== item);
+  dessiner();
+  const { error } = await sb.from('items').update({ etat: 'abandonne' }).eq('id', item.id);
+  if (error) { toast('Suppression impossible : ' + error.message); charger(); return; }
+  await sb.from('journal').insert({ item_id: item.id, action: 'supprime', avant: { etat: avant }, apres: { etat: 'abandonne' }, par: 'jeremie' });
+  toast('Note supprimée : ' + (libelle(item) || 'sans titre'), {
+    nom: 'Annuler',
+    faire: async () => {
+      await sb.from('items').update({ etat: avant }).eq('id', item.id);
+      await sb.from('journal').insert({ item_id: item.id, action: 'supprime', avant: { etat: 'abandonne' }, apres: { etat: avant, annule: true }, par: 'jeremie' });
+      charger();
+    },
+  });
+}, true);
 
 // =====================================================================
 // TÂCHES : la frise

@@ -24,6 +24,7 @@
     </nav>
     <input id="carte-recherche" type="search" placeholder="Rechercher…" autocomplete="off">
     <div class="carte-outils">
+      <button type="button" id="btn-nouvelle-note" class="outil" title="Nouvelle note (Claude la rangera)" data-pour="notes">＋ Note</button>
       <button type="button" id="btn-zoom-moins" class="outil" title="Dézoomer (−)" data-pour="notes">−</button>
       <button type="button" id="btn-tout-voir" class="outil" title="Tout voir (0)" data-pour="notes">Tout voir</button>
       <button type="button" id="btn-zoom-plus" class="outil" title="Zoomer (+)" data-pour="notes">+</button>
@@ -39,7 +40,7 @@
 
   <main id="vue-carte-notes" class="carte-vue" hidden>
     <div id="monde" class="monde"></div>
-    <p class="carte-aide">Molette : zoomer · glisser le fond : se déplacer · glisser une note : la changer de sujet ou de groupe · clic sur un nom : réduire / agrandir · glisser le nom d'un sujet : le déplacer</p>
+    <p class="carte-aide">Molette : zoomer · glisser le fond : se déplacer · glisser une note : changer son ordre, son groupe ou son sujet · clic sur un nom : réduire / agrandir · glisser le nom d'un sujet : le déplacer</p>
   </main>
 
   <main id="vue-carte-taches" class="carte-vue frise-vue" hidden>
