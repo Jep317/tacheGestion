@@ -552,8 +552,13 @@ function trace(c0, t, o) {
     <path class="trait" d="${d}"${tirets ? ` stroke-dasharray="${tirets}"` : ''}/>${pointes ? `<path class="pointe" d="${pointes}"/>` : ''}
     <path class="prise" d="${cheminDe(c0)}"/></g>`;
 }
-function etiquette(m, texte, t, o) {
+// Deux libellés au même endroit : le second se décale un peu (remis à zéro à chaque dessin des liens).
+let etiquettesPlacees = [];
+function etiquette(m0, texte, t, o) {
   if (!texte) return '';
+  const m = { ...m0 };
+  for (let k = 0; k < 6 && etiquettesPlacees.some((p) => Math.abs(p.x - m.x) < 70 && Math.abs(p.y - m.y) < 20); k++) m.y += 22;
+  etiquettesPlacees.push(m);
   const quoi = o.lien ? `data-lien="${o.lien}"` : `data-mention="${o.paire}"`;
   return `<button type="button" class="etiquette-lien couleur-${t.couleur}${o.mention ? ' mention' : ''}" ${quoi} data-ids="${o.ids.join(' ')}"
     style="left:${f1(m.x)}px;top:${f1(m.y)}px" title="${o.lien ? 'Modifier le lien' : 'Lien écrit dans le texte'}">${echap(texte)}</button>`;
@@ -564,6 +569,7 @@ function dessinerLiens() {
   if (etat.mode !== 'notes') return;
   const chemins = [];
   const etiquettes = [];
+  etiquettesPlacees = [];
   // 1. « Mentionne » ([[…]]) : plusieurs liens qui tombent au même endroit ne font qu'un trait, un peu plus épais.
   const tm = typeMention();
   const traits = new Map();
@@ -589,7 +595,7 @@ function dessinerLiens() {
     // Le lien part du rond choisi ; il arrive du côté tourné vers la note de départ (la note a été placée en face).
     const ca = a.cachee || !l.cote_de ? coteVers(a, centre(b)) : l.cote_de;
     const cb = b.cachee || !b.el.dataset.graphe || b.el.dataset.graphe !== a.el.dataset.graphe
-      ? (b.cachee || !l.cote_vers ? coteVers(b, centre(a)) : l.cote_vers) : arrivee(a, ca, b);
+      ? (b.cachee || !l.cote_vers ? coteVers(b, centre(a)) : l.cote_vers) : l.cote_vers || arrivee(a, ca, b);
     const c = courbe(pointCote(a, ca), ca, pointCote(b, cb), cb);
     const o = { cachee: a.cachee || b.cachee, ids: [l.de, l.vers], lien: l.id };
     chemins.push(trace(c, t, o));
@@ -986,14 +992,20 @@ function disposerGraphes(cartes, mentions) {
   const carte = new Map(cartes.map((c) => [c.dataset.carteId, c]));
   const aretes = [];
   const vues = new Set();
-  const ajouter = (a, b, cote) => {
+  // Où va la note visée : du côté du rond de départ, et de l'autre côté de son rond d'arrivée
+  // (bas → gauche : en dessous et à droite ; droite → gauche : à droite).
+  const pasDe = (cote, coteVers) => {
+    const d = PAS[cote] || PAS.droite; const v = PAS[coteVers] || [0, 0];
+    return [d[0] || -v[0], d[1] || -v[1]];
+  };
+  const ajouter = (a, b, cote, coteVers) => {
     const k = [a, b].sort().join('|');
     if (a === b || !ids.has(a) || !ids.has(b) || vues.has(k)) return;
     vues.add(k);
-    aretes.push({ a, b, cote: PAS[cote] ? cote : 'droite', mention });
+    aretes.push({ a, b, pas: pasDe(cote, coteVers), mention });
   };
   let mention = false;
-  for (const l of etat.liensNotes) ajouter(l.de, l.vers, l.cote_de);
+  for (const l of etat.liensNotes) ajouter(l.de, l.vers, l.cote_de, l.cote_vers);
   mention = true;
   for (const p of mentions) ajouter(p.a, p.b, 'droite');
   if (!aretes.length) return null;
@@ -1024,11 +1036,65 @@ function disposerGraphes(cartes, mentions) {
         if (e.mention && !avecMentions) continue;
         const v = e.a === u ? e.b : e.a;
         if (cellule.has(v)) continue;
-        const [dc, dr] = PAS[e.cote];
+        const [dc, dr] = e.pas;
         const sens = e.a === u ? 1 : -1;
         poser(v, cu + dc * sens, ru + dr * sens, [dc, dr]);
         file.push(v);
       }
+    }
+    // Une note placée par un premier lien peut contredire un autre (ex. 1 → 4 à droite, puis 2 → 4 par le bas vers
+    // la gauche de 4) : on la décale jusqu'à respecter chaque lien tiré à la main, puis on resserre la grille.
+    // Un lien vers la droite (ou la gauche) ne fait pas remonter la note ; un lien vers le bas ne la met pas plus à gauche.
+    const besoin = (e, [ca, ra], [cb, rb]) => {
+      const [dx, dy] = e.pas;
+      let nc = cb; let nr = rb;
+      if (dx > 0 && cb <= ca) nc = ca + 1;
+      if (dx < 0 && cb >= ca) nc = ca - 1;
+      if (!dx && cb < ca) nc = ca;
+      if (dy > 0 && rb <= ra) nr = ra + 1;
+      if (dy < 0 && rb >= ra) nr = ra - 1;
+      if (!dy && rb < ra) nr = ra;
+      return [nc, nr];
+    };
+    const aMain = aretes.filter((e) => !e.mention && cellule.has(e.a) && cellule.has(e.b));
+    for (let tour = 0; tour < 30; tour++) {
+      let bouge = false;
+      for (const e of aMain) {
+        const [cb, rb] = cellule.get(e.b);
+        let [nc, nr] = besoin(e, cellule.get(e.a), [cb, rb]);
+        if (nc === cb && nr === rb) continue;
+        occupe.delete(cb + ',' + rb);
+        const sc = Math.sign(nc - cb); const sr = Math.sign(nr - rb);
+        while (occupe.has(nc + ',' + nr)) { if (sc) nc += sc; else nr += sr; }
+        cellule.set(e.b, [nc, nr]); occupe.set(nc + ',' + nr, e.b);
+        bouge = true;
+      }
+      if (!bouge) break;
+    }
+    const valide = (id, cel) => aMain.every((e) => {
+      if (e.a !== id && e.b !== id) return true;
+      const pa = e.a === id ? cel : cellule.get(e.a); const pb = e.b === id ? cel : cellule.get(e.b);
+      const [nc, nr] = besoin(e, pa, pb);
+      return nc === pb[0] && nr === pb[1];
+    });
+    // (sans sortir de la grille actuelle : un lien vers la gauche laisserait sinon filer la note à l'infini)
+    const cMin = Math.min(...[...cellule.values()].map((x) => x[0]));
+    const rMin = Math.min(...[...cellule.values()].map((x) => x[1]));
+    for (let tour = 0; tour < 10; tour++) {
+      let bouge = false;
+      for (const id of [...cellule.keys()]) {
+        if (id === depart) continue;
+        for (const [dc, dr] of [[-1, 0], [0, -1]]) {
+          for (;;) {
+            const [c, r] = cellule.get(id);
+            const cel = [c + dc, r + dr];
+            if (cel[0] < cMin || cel[1] < rMin || occupe.has(cel[0] + ',' + cel[1]) || !valide(id, cel)) break;
+            occupe.delete(c + ',' + r); cellule.set(id, cel); occupe.set(cel[0] + ',' + cel[1], id);
+            bouge = true;
+          }
+        }
+      }
+      if (!bouge) break;
     }
     // Grille → pixels : colonnes de largeur fixe, lignes aussi hautes que leur plus grande note.
     const c0 = Math.min(...[...cellule.values()].map((x) => x[0]));
