@@ -89,7 +89,7 @@ body.page-carte { padding: 0; height: 100vh; overflow: hidden; display: flex; fl
 
 /* Vu de loin : les noms de région restent lisibles, les notes deviennent de simples pavés. */
 .monde.loin .region-nom { transform: scale(min(3.5, var(--max-nom, 3.5), calc(.75 / var(--s)))); }
-.monde.loin .zone h3 { transform: scale(min(2.4, calc(.55 / var(--s)))); transform-origin: 0 100%; }
+.monde.loin .zone h3 { transform: scale(min(2.4, var(--max-nom, 2.4), calc(.55 / var(--s)))); transform-origin: 0 100%; }
 .monde.tres-loin .note-carte p, .monde.tres-loin .note-carte .meta { visibility: hidden; }
 .monde.tres-loin .zone h3 { visibility: hidden; }
 
@@ -179,7 +179,7 @@ body.glisse-en-cours, body.glisse-en-cours * { cursor: grabbing !important; }
 }
 .plier:hover { background: color-mix(in srgb, var(--teinte) 14%, transparent); color: var(--texte); }
 .region-nom .plier { margin-right: -4px; }
-.zone h3 { display: flex; align-items: center; gap: 4px; }
+.zone h3 { display: flex; align-items: center; gap: 4px; width: max-content; }
 .zone h3 .plier { width: 18px; height: 18px; line-height: 18px; font-size: 11px; margin-left: -4px; }
 .zone h3 .compte { margin-left: 4px; }
 .titres { list-style: none; margin: 0; padding: 0; width: 236px; font: 450 14px/1.35 var(--serif); }
@@ -196,3 +196,7 @@ body.glisse-en-cours, body.glisse-en-cours * { cursor: grabbing !important; }
 }
 .groupes-resume b { font-weight: 600; opacity: .6; margin-left: 2px; }
 .region.reduite { box-shadow: 0 2px 10px rgba(0, 0, 0, .04); }
+
+/* Tout le nom (sujet ou groupe) se clique pour réduire / agrandir */
+.zone h3 { cursor: pointer; }
+.zone h3:hover .nom, .region-nom:hover h2 { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
