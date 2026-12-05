@@ -23,7 +23,7 @@ const etat = {
   recherche: '',
   vue: null, // { x, y, s } : déplacement et zoom de la carte des notes
   positions: JSON.parse(lire('carte.positions') || '{}'),
-  disposition: {}, // pendant la visite : place actuelle de chaque région (pour ne rien chambouler en réduisant / agrandissant)
+  disposition: {}, // pendant la visite : place de base de chaque région (pour ne rien chambouler en réduisant / agrandissant)
   fixe: null,
   replies: new Set(JSON.parse(lire('carte.replies') || '[]')),
   ouvertsIci: new Set(), // grosses collections ouvertes pendant cette visite (sinon elles restent réduites) // régions ('r:…') et groupes ('z:…') réduits // régions placées à la main : cle -> { x, y }
@@ -267,7 +267,7 @@ function dessinerNotes() {
   const plier = (k, nom) => `<button type="button" class="plier" data-plier="${echap(k)}" aria-expanded="${!etat.replies.has(k)}"
     title="${etat.replies.has(k) ? 'Agrandir' : 'Réduire'} « ${echap(nom)} »">${etat.replies.has(k) ? '▸' : '▾'}</button>`;
   // Réduit : juste quelques titres, pour garder une carte d'ensemble lisible.
-  const titres = (notes, n) => `<ul class="titres">${notes.slice(0, n).map((x) => `<li>${echap(libelle(x) || '…')}</li>`).join('')}
+  const titres = (notes, n) => `<ul class="titres">${notes.slice(0, n).map((x) => `<li data-carte-id="${x.id}">${echap(libelle(x) || '…')}</li>`).join('')}
     ${notes.length > n ? `<li class="plus">+ ${notes.length - n}</li>` : ''}</ul>`;
   monde.innerHTML = regions.map((r) => {
     const groupes = [...r.groupes.values()].sort((a, b) => (!!a.cle - !!b.cle) || a.nom.localeCompare(b.nom, 'fr'));
@@ -460,7 +460,9 @@ document.addEventListener('click', (e) => {
 function basculer(k, el) {
   const avant = el?.getBoundingClientRect();
   // On fige la place actuelle de chaque sujet : seul ce qui gêne sera poussé.
-  for (const r of document.querySelectorAll('#monde .region')) etat.disposition[r.dataset.region] = { x: r.offsetLeft, y: r.offsetTop };
+  // La place « de base » de chaque sujet est retenue une fois : un sujet poussé pour en laisser agrandir un autre
+  // y revient quand l'autre est réduit.
+  for (const r of document.querySelectorAll('#monde .region')) etat.disposition[r.dataset.region] ??= { x: r.offsetLeft, y: r.offsetTop };
   etat.fixe = k.startsWith('r:') ? k.slice(2) : k.slice(2).split('>')[0];
   const agrandir = etat.replies.has(k);
   agrandir ? etat.replies.delete(k) : etat.replies.add(k);
@@ -590,6 +592,20 @@ function marquerCible(g, e) {
     if (zone && zone.dataset.region !== '§a_trier') cible = zone;
     else if (region && region.dataset.region !== '§a_trier') cible = region;
   } else cible = sous?.closest('.case-frise') || null;
+  // Note : on vise aussi une place précise dans le groupe (avant ou après la note survolée).
+  if (g.type === 'note') {
+    const voisine = sous?.closest('.note-carte, .titres li[data-carte-id]');
+    let place = null;
+    if (voisine && cible?.contains(voisine) && voisine.dataset.carteId !== g.item?.id) {
+      const r = voisine.getBoundingClientRect();
+      place = { id: voisine.dataset.carteId, apres: e.clientY > r.top + r.height / 2, el: voisine };
+    }
+    if (g.place?.el !== place?.el || g.place?.apres !== place?.apres) {
+      g.place?.el.classList.remove('inserer-avant', 'inserer-apres');
+      place?.el.classList.add(place.apres ? 'inserer-apres' : 'inserer-avant');
+    }
+    g.place = place;
+  }
   if (cible !== g.cible) {
     g.cible?.classList.remove('cible');
     cible?.classList.add('cible');
@@ -622,6 +638,7 @@ function finirGlisse(e, annule = false) {
   g.fantome?.remove();
   g.el?.classList.remove('soulevee', 'deplacee');
   g.cible?.classList.remove('cible');
+  g.place?.el.classList.remove('inserer-avant', 'inserer-apres');
   if (!g.actif) {
     if (annule) return;
     // Un simple clic.
@@ -640,7 +657,7 @@ function finirGlisse(e, annule = false) {
     etat.positions[g.el.dataset.region] = { x: g.el.offsetLeft, y: g.el.offsetTop };
     if (Object.keys(etat.disposition).length) etat.disposition[g.el.dataset.region] = etat.positions[g.el.dataset.region];
     ecrire('carte.positions', JSON.stringify(etat.positions));
-  } else if (g.type === 'note' && g.cible && g.item) rangerNote(g.item, g.cible);
+  } else if (g.type === 'note' && g.cible && g.item) rangerNote(g.item, g.cible, g.place);
   else if (g.type === 'tache' && g.cible && g.item) deplacerTache(g.item, g.cible);
 }
 document.addEventListener('pointerup', (e) => finirGlisse(e));
@@ -648,7 +665,7 @@ document.addEventListener('pointercancel', (e) => finirGlisse(e, true));
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && glisse) finirGlisse(null, true); });
 
 /** Note lâchée sur une zone (groupe) ou sur une région (sujet, sans groupe). */
-function rangerNote(item, cible) {
+function rangerNote(item, cible, place) {
   const regionCle = cible.dataset.region;
   const regionEl = cible.closest('.region') || cible;
   const nomSujet = regionCle === '§sans' ? null : regionEl.dataset.nom;
@@ -657,9 +674,47 @@ function rangerNote(item, cible) {
   const champs = {};
   if (cle(item.projet) !== cle(nomSujet) || item.etat === 'a_trier') champs.projet = nomSujet;
   if (cle(item.groupe) !== cle(nomGroupe) || 'projet' in champs) champs.groupe = nomGroupe;
-  if (cle(champs.projet ?? item.projet) === cle(item.projet) && cle(champs.groupe ?? item.groupe) === cle(item.groupe)) return;
-  const message = nomGroupe ? `Rangée dans « ${nomSujet} › ${nomGroupe} ».` : nomSujet ? `Rangée dans « ${nomSujet} ».` : 'Retirée de son sujet.';
-  modifier(item, champs, 'projet' in champs ? 'projet_change' : 'groupe_change', message);
+  const changeDeGroupe = Object.keys(champs).length > 0;
+  // Nouvel ordre des notes du groupe d'arrivée (items.ordre, de 1 à n) : la note va à la place visée, sinon à la fin.
+  const memeGroupe = (n) => n.id !== item.id && TYPES_NOTES.includes(n.type) && n.etat !== 'a_trier'
+    && (regionCle === '§sans' ? !cle(n.projet) : cle(n.projet) === cle(nomSujet)) && cle(n.groupe) === cle(nomGroupe);
+  const liste = etat.items.filter(memeGroupe);
+  let pos = liste.length;
+  if (place) { const k = liste.findIndex((n) => n.id === place.id); if (k >= 0) pos = k + (place.apres ? 1 : 0); }
+  if (!changeDeGroupe && !place) return;
+  liste.splice(pos, 0, item);
+  const changes = [];
+  liste.forEach((n, k) => {
+    const c = n === item ? { ...champs } : {};
+    if (n.ordre !== k + 1) c.ordre = k + 1;
+    if (Object.keys(c).length) changes.push({ n, c, avant: Object.fromEntries(Object.keys(c).map((x) => [x, n[x] ?? null])) });
+  });
+  if (!changes.length) return;
+  const message = !changeDeGroupe ? 'Ordre modifié.'
+    : nomGroupe ? `Rangée dans « ${nomSujet} › ${nomGroupe} ».` : nomSujet ? `Rangée dans « ${nomSujet} ».` : 'Retirée de son sujet.';
+  appliquerChanges(changes, 'c', item, changeDeGroupe ? ('projet' in champs ? 'projet_change' : 'groupe_change') : 'deplace', message);
+}
+
+/** Applique plusieurs changements (tout de suite à l'écran, puis dans la base), avec « Annuler ». */
+async function appliquerChanges(changes, champ, item, action, message) {
+  const trier = () => etat.items.sort((a, b) => (a.ordre ?? 1e9) - (b.ordre ?? 1e9) || (a.cree_le || '').localeCompare(b.cree_le || ''));
+  for (const x of changes) Object.assign(x.n, x[champ]);
+  trier();
+  dessiner();
+  const res = await Promise.all(changes.map((x) => sb.from('items').update(x[champ]).eq('id', x.n.id)));
+  const err = res.find((r) => r.error);
+  if (err) { toast('Modification impossible : ' + err.error.message); charger(); return; }
+  const principal = changes.find((x) => x.n === item);
+  if (champ === 'c') await journal(item.id, action, principal?.avant || {}, principal?.c || {});
+  if (champ === 'avant') return;
+  toast(message, {
+    nom: 'Annuler',
+    faire: async () => {
+      await appliquerChanges(changes, 'avant', item);
+      await journal(item.id, action, principal?.c || {}, { ...(principal?.avant || {}), annule: true });
+      charger();
+    },
+  });
 }
 
 // ---------- ouvrir une note : l'éditeur plein écran de l'appli ----------
