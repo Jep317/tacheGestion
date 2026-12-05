@@ -2,7 +2,7 @@
 // l'appli ne fait qu'ajouter des éléments « à trier » et cocher ce qui est fait.
 import { createClient } from './vendor/supabase-js-2.45.4.js';
 import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
-import { echap, aujourdhui, isoJour, dateDe, jourSemaine, ajouterJours, heureCourte, minutesDe, UNITES, texteRecurrence, premiereDate, respecte, RANGS_HORIZON, horizonSelonEcheance, calculerDeplacement } from './logique.js?v=1';
+import { echap, aujourdhui, isoJour, dateDe, jourSemaine, ajouterJours, heureCourte, minutesDe, UNITES, texteRecurrence, premiereDate, respecte, RANGS_HORIZON, horizonSelonEcheance, calculerDeplacement, memeContenu } from './logique.js?v=2';
 import { rendreMarkdown, texteSimple, tempsDeLecture, ouvrirEcrivain, brancherImages, brancherLiens, retroliens, renommerLiens, creerNoteLiee, fermerEcrivain, cleTitre, liensDe } from './editeur.js?v=4';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_KEY);
@@ -98,17 +98,9 @@ function afficherSelonSession(session) {
   $('#ecran-appli').hidden = !connecte;
   if (connecte && !abonnement) {
     charger();
-    abonnement = sb.channel('items')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'items' }, chargerBientot)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'categories' }, chargerBientot)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'sequences' }, chargerBientot)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'rappels' }, chargerBientot)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'checklist' }, chargerBientot)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'propositions' }, chargerBientot)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'questions' }, chargerBientot)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'agenda_evenements' }, chargerBientot)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'articles_courses' }, chargerBientot)
-      .subscribe();
+    abonnement = sb.channel('items');
+    for (const table of Object.keys(PARTIE_DE_TABLE)) abonnement.on('postgres_changes', { event: '*', schema: 'public', table }, surChangement);
+    abonnement.subscribe();
     actionsDeLancement();
   } else if (!connecte && abonnement) {
     sb.removeChannel(abonnement);
@@ -147,49 +139,84 @@ function traduireErreur(err) {
 
 // ---------- données ----------
 // Plusieurs changements d'affilée (réordonner, renommer un projet) : un seul rechargement.
-let minuteurCharger;
-function chargerBientot() { clearTimeout(minuteurCharger); minuteurCharger = setTimeout(charger, 350); }
+// Ce que l'appli lit. Un changement en temps réel ne relit que la partie touchée (voir PARTIE_DE_TABLE).
+const LECTURES = {
+  // La liste elle-même vient d'une seule fonction de la base, partagée avec le widget Android (liste_affichage) :
+  // éléments ouverts + compteurs, catégories, checklist, séquences.
+  liste: () => sb.rpc('liste_affichage'),
+  propositions: () => sb.from('propositions').select('id, item_id, action, changements, raison, revue')
+    .eq('statut', 'en_attente').order('cree_le'),
+  articles: () => sb.from('articles_courses').select('nom, fois, dernier').order('fois', { ascending: false }).order('dernier', { ascending: false }).limit(300),
+  rappels: () => sb.from('rappels').select('id, item_id, titre, texte, quand, relatif_min')
+    .gte('quand', new Date(Date.now() - 3600e3).toISOString()).order('quand'),
+  questions: () => sb.from('questions').select('id, item_id, question, choix').eq('statut', 'en_attente').order('cree_le'),
+  agenda: () => sb.from('agenda_reglages').select('*').maybeSingle(),
+  evenements: () => sb.from('agenda_evenements').select('event_id, titre, jour, heure').eq('statut', 'propose')
+    .gte('jour', aujourdhui()).order('jour').order('heure', { nullsFirst: true }),
+};
+const PARTIE_DE_TABLE = {
+  items: 'liste', categories: 'liste', sequences: 'liste', checklist: 'liste',
+  propositions: 'propositions', articles_courses: 'articles', rappels: 'rappels', questions: 'questions', agenda_evenements: 'evenements',
+};
 
-async function charger() {
+// Plusieurs changements d'affilée (réordonner, renommer un sujet) : un seul rechargement, des seules parties touchées.
+let minuteurCharger;
+let partiesARelire = new Set();
+function chargerBientot(parties = null) {
+  if (!parties) partiesARelire.add('tout');
+  else for (const p of parties) partiesARelire.add(p);
+  clearTimeout(minuteurCharger);
+  minuteurCharger = setTimeout(() => {
+    const p = partiesARelire;
+    partiesARelire = new Set();
+    charger(p.has('tout') ? null : p);
+  }, 350);
+}
+
+/** Un changement reçu en temps réel. L'écho de ce que l'appli vient elle-même d'écrire (déjà à l'écran) est ignoré. */
+function surChangement(e) {
+  const partie = PARTIE_DE_TABLE[e.table];
+  if (!partie) return;
+  if (e.table === 'items' && dejaAJour(e)) return;
+  chargerBientot([partie]);
+}
+function dejaAJour(e) {
+  if (e.eventType === 'DELETE') return !trouver(e.old?.id);
+  const local = e.new && (etat.items.find((i) => i.id === e.new.id) || (etat.courses?.id === e.new.id ? etat.courses : null));
+  return memeContenu(local, e.new);
+}
+
+async function charger(parties = null) {
   // Pendant un glisser-déposer, on ne redessine pas la liste sous le doigt : on recharge au lâcher.
   if (glisse) { glisse.recharger = true; return; }
-  // La liste elle-même vient d'une seule fonction de la base, partagée avec le widget Android (liste_affichage) :
-  // éléments ouverts + compteurs, catégories, checklist, séquences. Le reste (propositions, rappels…) à côté.
-  const [liste, props, articles, rappels, questions, reglagesAgenda, evenements] = await Promise.all([
-    sb.rpc('liste_affichage'),
-    sb.from('propositions').select('id, item_id, action, changements, raison, revue')
-      .eq('statut', 'en_attente').order('cree_le'),
-    sb.from('articles_courses').select('nom, fois, dernier').order('fois', { ascending: false }).order('dernier', { ascending: false }).limit(300),
-    sb.from('rappels').select('id, item_id, titre, texte, quand, relatif_min')
-      .gte('quand', new Date(Date.now() - 3600e3).toISOString()).order('quand'),
-    sb.from('questions').select('id, item_id, question, choix').eq('statut', 'en_attente').order('cree_le'),
-    sb.from('agenda_reglages').select('*').maybeSingle(),
-    sb.from('agenda_evenements').select('event_id, titre, jour, heure').eq('statut', 'propose')
-      .gte('jour', aujourdhui()).order('jour').order('heure', { nullsFirst: true }),
-  ]);
-  const error = liste.error || rappels.error;
+  const noms = Object.keys(LECTURES).filter((n) => !parties || parties.has(n));
+  const r = Object.fromEntries(await Promise.all(noms.map(async (n) => [n, await LECTURES[n]()])));
+  const error = r.liste?.error || r.rappels?.error;
   if (error) { toast('Impossible de charger la liste : ' + error.message); return; }
-  const d = liste.data;
-  // La liste de courses est une tâche à part : elle n'apparaît que dans l'onglet « Courses ».
-  etat.courses = d.courses || null;
-  etat.items = d.items;
-  etat.articles = articles.data || [];
-  etat.categories = d.categories;
-  etat.rappels = rappels.data;
-  etat.sequences = d.sequences;
-  planifierNotifications();
-  etat.checklist = new Map();
-  for (const l of d.checklist) {
-    if (!etat.checklist.has(l.item_id)) etat.checklist.set(l.item_id, []);
-    etat.checklist.get(l.item_id).push(l);
+  if (r.liste) {
+    const d = r.liste.data;
+    // La liste de courses est une tâche à part : elle n'apparaît que dans l'onglet « Courses ».
+    etat.courses = d.courses || null;
+    etat.items = d.items;
+    etat.categories = d.categories;
+    etat.sequences = d.sequences;
+    etat.checklist = new Map();
+    for (const l of d.checklist) {
+      if (!etat.checklist.has(l.item_id)) etat.checklist.set(l.item_id, []);
+      etat.checklist.get(l.item_id).push(l);
+    }
+    // Parents déjà faits (ou abandonnés) d'éléments encore ouverts : juste leur titre.
+    etat.horsListe = new Map(d.hors_liste.map((p) => [p.id, p]));
   }
-  // Parents déjà faits (ou abandonnés) d'éléments encore ouverts : juste leur titre.
-  etat.horsListe = new Map(d.hors_liste.map((p) => [p.id, p]));
-  // Les propositions ne sont pas bloquantes : si la table manque, on affiche quand même la liste.
-  etat.propositions = (props.data || []).filter((p) => etat.items.some((i) => i.id === p.item_id));
-  etat.questions = questions.data || []; // non bloquant non plus
-  etat.agenda = reglagesAgenda.data || null; // agenda et mails : non bloquant
-  etat.evenements = evenements.data || [];
+  if (r.articles) etat.articles = r.articles.data || [];
+  if (r.rappels) etat.rappels = r.rappels.data;
+  if (r.liste || r.rappels) planifierNotifications();
+  // Les propositions, questions, agenda ne sont pas bloquants : si une table manque, la liste s'affiche quand même.
+  if (r.propositions) etat.propositionsLues = r.propositions.data || [];
+  etat.propositions = (etat.propositionsLues || []).filter((p) => etat.items.some((i) => i.id === p.item_id));
+  if (r.questions) etat.questions = r.questions.data || [];
+  if (r.agenda) etat.agenda = r.agenda.data || null;
+  if (r.evenements) etat.evenements = r.evenements.data || [];
   if (!$('#dlg-avance').hidden) afficherAvance();
   if (etat.filtre !== 'tout' && etat.filtre !== 'aucune' && !categorie(etat.filtre)) etat.filtre = 'tout';
   afficherFiltres();

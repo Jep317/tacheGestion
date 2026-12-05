@@ -159,3 +159,14 @@ test('colonneDeDate', () => {
   assert.equal(colonneDeDate('2027-01-05', auj), 'mois');
   assert.equal(colonneDeDate('2027-01-06', auj), 'plus_tard');
 });
+
+test('memeContenu : écho de ses propres écritures en temps réel', async () => {
+  const { memeContenu } = await import('../logique.js');
+  const local = { id: 'a', titre: 'T', ordre: 2, horizon: 'maintenant', sous_total: 3, modifie_le: '2026-12-01' };
+  assert.equal(memeContenu(local, { id: 'a', titre: 'T', ordre: 2, horizon: 'maintenant', modifie_le: '2026-12-06', agenda_empreinte: 'x' }), true);
+  assert.equal(memeContenu(local, { id: 'a', titre: 'T', ordre: 3, horizon: 'maintenant' }), false);
+  assert.equal(memeContenu(local, { id: 'a', titre: null }), false);
+  assert.equal(memeContenu({ id: 'a', echeance: null }, { id: 'a', echeance: null }), true);
+  assert.equal(memeContenu({ id: 'a', recurrence: { freq: 'jour' } }, { id: 'a', recurrence: { freq: 'jour' } }), true);
+  assert.equal(memeContenu(null, { id: 'a' }), false);
+});

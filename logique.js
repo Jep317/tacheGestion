@@ -180,3 +180,15 @@ export function colonneDeDate(d, auj = aujourdhui()) {
   const j = joursJusqua(d, auj);
   return j <= 0 ? 'auj' : j <= 7 ? 'semaine' : j <= 31 ? 'mois' : 'plus_tard';
 }
+
+// ---------- temps réel ----------
+/**
+ * La ligne reçue de la base (« nouveau ») est-elle déjà ce que l'appli affiche (« local ») ?
+ * Sert à ignorer l'écho de ses propres écritures. Seuls les champs que l'appli connaît comptent ;
+ * les dates tenues par la base (modifie_le, trie_le) sont ignorées.
+ */
+export function memeContenu(local, nouveau, ignores = ['modifie_le', 'trie_le']) {
+  if (!local || !nouveau) return false;
+  return Object.keys(nouveau).every((k) => !(k in local) || ignores.includes(k)
+    || JSON.stringify(local[k] ?? null) === JSON.stringify(nouveau[k] ?? null));
+}
