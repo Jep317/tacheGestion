@@ -16,6 +16,9 @@ object Article {
     /** Image collée dans la note, seule sur sa ligne : « ![image](images/2026-12/xxx.webp) » (stockage privé) ou https://… */
     private val IMAGE = Regex("""^!\[([^\]\n]*)\]\(((?:images/|https://)[^)\s]+)\)$""")
     private val IMAGE_DANS_TEXTE = Regex("""!\[[^\]\n]*\]\([^)\s]*\)""")
+    /** Lien vers une autre note : « [[Titre]] » ou « [[Titre|texte affiché]] » (affiché souligné, sans crochets). */
+    private val LIEN_NOTE = Regex("""\[\[([^\[\]\n|]+?)(?:\|([^\[\]\n]+?))?\]\]""")
+    private fun texteDuLien(m: MatchResult) = m.groupValues[2].ifBlank { m.groupValues[1] }.trim()
 
     /** Les images d'une note, dans l'ordre (chemins « images/… » ou adresses https). */
     fun images(md: String?): List<String> = (md ?: "").replace("\r\n", "\n").split("\n")
@@ -23,7 +26,14 @@ object Article {
 
     private fun echap(t: String) = t.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
 
-    private fun enLigne(t: String): String = echap(t)
+    private fun enLigne(t: String): String {
+        // Les liens [[…]] sont mis de côté pendant la mise en forme, puis remis soulignés.
+        val liens = mutableListOf<String>()
+        val sans = LIEN_NOTE.replace(t) { m -> liens += "<u>" + echap(texteDuLien(m)) + "</u>"; "\uE000${liens.size - 1}\uE001" }
+        return formatLigne(sans).replace(Regex("\uE000(\\d+)\uE001")) { liens[it.groupValues[1].toInt()] }
+    }
+
+    private fun formatLigne(t: String): String = echap(t)
         .replace(Regex("""\[([^\]\n]+)\]\((https?://[^)\s]+)\)"""), "<a href=\"$2\">$1</a>")
         .replace(Regex("""\*\*([^*\n]+?)\*\*"""), "<b>$1</b>")
         .replace(Regex("""(^|[^*\w])\*([^*\n]+?)\*(?!\w)"""), "$1<i>$2</i>")
@@ -94,6 +104,7 @@ object Article {
     /** Le texte sans les marques (aperçu dans le widget). */
     fun texteSimple(md: String?): String = (md ?: "")
         .replace(IMAGE_DANS_TEXTE, " ")
+        .replace(LIEN_NOTE) { texteDuLien(it) }
         .replace(Regex("""(?m)^\s{0,3}(#{1,3}|>|[-*•]|\d+[.)])\s+"""), "")
         .replace(Regex("""(?m)^(-{3,}|\*{3,})$"""), "")
         .replace(Regex("""\[([^\]]+)\]\([^)]+\)"""), "$1")

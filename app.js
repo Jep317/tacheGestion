@@ -2,10 +2,25 @@
 // l'appli ne fait qu'ajouter des éléments « à trier » et cocher ce qui est fait.
 import { createClient } from './vendor/supabase-js-2.45.4.js';
 import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
-import { rendreMarkdown, texteSimple, tempsDeLecture, ouvrirEcrivain, brancherImages } from './editeur.js?v=3';
+import { rendreMarkdown, texteSimple, tempsDeLecture, ouvrirEcrivain, brancherImages, brancherLiens, retroliens, renommerLiens, creerNoteLiee, fermerEcrivain, cleTitre, liensDe } from './editeur.js?v=4';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_KEY);
 brancherImages(sb);
+// Liens entre notes [[Titre]] : un clic ouvre la note (ou la crée si elle n'existe pas encore).
+brancherLiens({
+  notes: () => etat.items.filter((i) => TYPES_NOTES.includes(i.type)),
+  ouvrir: async (note, titre, { depuisEcrivain = false, depuis = null } = {}) => {
+    if (!note) {
+      note = await creerNoteLiee(titre, trouver(depuis));
+      if (!note) { toast('Impossible de créer la note « ' + titre + ' ».'); return; }
+      etat.items.push(note);
+      chargerBientot();
+    }
+    if (ECRIRE) { location.replace(location.pathname + '?ecrire=' + encodeURIComponent(note.id)); return; } // fenêtre « en grand »
+    if (depuisEcrivain || !texteDe(note)) { await fermerEcrivain(); ecrireNote(note); return; }
+    allerANote(note.id);
+  },
+});
 const $ = (s) => document.querySelector(s);
 
 const HORIZONS = [
@@ -380,6 +395,25 @@ function parentsPossibles(item) {
 
 function ecrireReplies() { ecrire('replies', JSON.stringify([...etat.replies])); }
 
+/** Va à une note (depuis un lien [[…]]) : onglet Notes, son sujet et son groupe dépliés, fiche ouverte. */
+function allerANote(id) {
+  const cible = etat.items.find((i) => i.id === id);
+  if (!cible) { toast('Cette note n\'est plus dans la liste.'); return; }
+  etat.ouverts.add(id);
+  if (etat.projet && cleProjet(cible.projet) !== etat.projet) { etat.projet = ''; ecrire('projet', ''); }
+  if (!filtreCategorie(cible)) { etat.filtre = 'tout'; ecrire('filtre', 'tout'); afficherFiltres(); }
+  if (etat.recherche) { etat.recherche = ''; $('#recherche').value = ''; }
+  if (cible.etat === 'a_trier') etat.sections['notes:a_trier'] = true;
+  document.querySelector('[data-vue="notes"]').click();
+  const el = document.querySelector(`#vue-notes [data-id="${id}"]`);
+  if (el) {
+    el.closest('details')?.setAttribute('open', '');
+    el.scrollIntoView({ block: 'center' });
+    el.classList.add('eclaire');
+    setTimeout(() => el.classList.remove('eclaire'), 1500);
+  }
+}
+
 /** Va à une tâche (depuis une note attachée) : onglet Liste, branches dépliées, fiche ouverte. */
 function allerA(id) {
   const cible = etat.items.find((i) => i.id === id);
@@ -463,15 +497,54 @@ async function ajouterArticles(texte, vocal = false) {
 function afficherCourses() {
   const lignes = articlesCourses();
   const restants = lignes.filter((l) => !l.coche).length;
+  if (articleEdite && !lignes.some((l) => l.id === articleEdite)) articleEdite = null;
   $('#liste-courses').innerHTML = lignes.length
-    ? lignes.map((l) => `<li class="${l.coche ? 'coche' : ''}"><label>
+    ? lignes.map((l) => l.id === articleEdite
+      ? `<li class="edition"><form data-article-form="${l.id}">
+          <input data-garder="article-${l.id}" data-article-champ="${l.id}" value="${echap(l.texte)}" maxlength="200" autocomplete="off" enterkeyhint="done" aria-label="Nom de l'article">
+          <button type="submit" class="mini" aria-label="Enregistrer" title="Enregistrer (Entrée)">✓</button>
+          <button type="button" class="mini" data-article-annuler aria-label="Annuler" title="Annuler (Échap)">✕</button>
+          <button type="button" class="mini" data-article-retirer="${l.id}" aria-label="Retirer de la liste" title="Retirer de la liste">🗑</button>
+        </form></li>`
+      : `<li class="${l.coche ? 'coche' : ''}"><label>
         <input type="checkbox" data-check-coche="${l.id}" ${l.coche ? 'checked' : ''}>
-        <span>${echap(l.texte)}</span></label></li>`).join('')
+        <span data-article-texte="${l.id}">${echap(l.texte)}</span></label>
+        <button type="button" class="mini article-modifier" data-article-modifier="${l.id}" aria-label="Modifier" title="Modifier (ou appui long sur l'article)">✏️</button></li>`).join('')
     : '<li class="vide">La liste est vide. Ajoute un article en bas.</li>';
   const onglet = document.querySelector('[data-vue="courses"]');
   if (onglet) onglet.textContent = '🛒 Courses' + (restants ? ` ${restants}` : '');
   afficherSuggestions();
   programmerEffacements();
+}
+
+// Modifier un article : ✏️ à droite (au survol sur ordinateur) ou appui long sur l'article (téléphone).
+let articleEdite = null;
+function editerArticle(id) {
+  articleEdite = id;
+  afficherCourses();
+  const c = document.querySelector(`[data-article-champ="${id}"]`);
+  if (c) { c.focus(); c.setSelectionRange(c.value.length, c.value.length); }
+}
+async function enregistrerArticle(id, brut) {
+  const l = articlesCourses().find((x) => x.id === id);
+  articleEdite = null;
+  const texte = (brut || '').trim().slice(0, 200);
+  if (!l || !texte || texte === l.texte) { afficherCourses(); return; }
+  const avant = l.texte;
+  l.texte = texte;
+  afficherCourses();
+  const { error } = await sb.from('checklist').update({ texte }).eq('id', id);
+  if (error) { l.texte = avant; toast('Modification impossible : ' + error.message); }
+  charger();
+}
+async function retirerArticle(id) {
+  articleEdite = null;
+  for (const lignes of etat.checklist.values()) {
+    const n = lignes.findIndex((x) => x.id === id);
+    if (n >= 0) lignes.splice(n, 1);
+  }
+  afficherCourses();
+  await supprimerLigne(id);
 }
 
 /** Articles déjà achetés qui ne sont pas dans la liste, filtrés par ce qu'on tape. */
@@ -578,6 +651,19 @@ function fiche(i, { niveau, cocher, cleOuvert, parent, notes, brut }) {
     aria-label="${note ? 'Texte de la note' : 'Description'}" placeholder="${note ? 'Écris le texte de ta note…' : 'Ajouter une description…'}">${echap(texteDe(i))}</textarea>`);
   if (etat.edition.has(cleOuvert)) parties.push(`<div class="fin-edition"><button type="button" class="principal petit-bouton" data-fin-edition="${echap(cleOuvert)}">Terminé</button></div>`);
   parties.push(infosDe(i, parent));
+  if (note && !brut) {
+    const retro = retroliens(i);
+    if (retro.length) {
+      const k = cleTitre(i.titre);
+      parties.push(`<div class="bloc retroliens-fiche">
+        <div class="bloc-titre">Notes qui pointent ici <span class="compte">${retro.length}</span></div>
+        <ul>${retro.map((n) => {
+          const phrase = texteSimple(String(n.details || n.texte_brut || '').split('\n').find((l) => liensDe(l).includes(k)) || '');
+          return `<li><button type="button" class="lien-info" data-aller-note="${n.id}">${echap(libelle(n))}</button>${phrase ? `<span class="contexte-lien">${echap(phrase.length > 140 ? phrase.slice(0, 140) + '…' : phrase)}</span>` : ''}</li>`;
+        }).join('')}</ul>
+      </div>`);
+    }
+  }
   if (!brut && !note && i.texte_brut && i.texte_brut !== i.titre && i.texte_brut !== i.details) {
     parties.push(`<p class="dicte" title="Ce que tu as dicté ou écrit">« ${echap(i.texte_brut)} »</p>`);
   }
@@ -1197,6 +1283,12 @@ function ouvrirCarte() {
 }
 if (EN_GRAND_POSSIBLE && !BUREAU) $('#btn-carte').addEventListener('click', ouvrirCarte);
 else $('#btn-carte').hidden = true;
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-aller-note]');
+  if (!b) return;
+  e.stopPropagation();
+  allerANote(b.dataset.allerNote);
+}, true);
 const dernierClicNote = { id: null, t: 0 };
 // Pas de sélection de mot au double-clic sur un titre de note.
 document.addEventListener('mousedown', (e) => {
@@ -1228,6 +1320,7 @@ function ecrireNote(item, { fenetre = false } = {}) {
     libelleFin: fenetre ? 'Fermer' : 'Terminé',
     enGrand: !fenetre && EN_GRAND_POSSIBLE ? () => ouvrirEnGrand(item) : null,
     fermer: () => { if (fenetre) window.close(); else document.title = titreAvant; },
+    id: item.id,
     titre: item.titre || '',
     details: texteDe(item),
     noteId: item.type === 'note' ? item.id : null,
@@ -1241,9 +1334,17 @@ function ecrireNote(item, { fenetre = false } = {}) {
       const ancien = { id: item.id, titre: item.titre ?? null, details: item.details ?? null };
       Object.assign(item, champs); // tout de suite, pour qu'un rechargement ne remette pas l'ancien texte
       if (fenetre && champs.titre) document.title = champs.titre;
-      return majItem(ancien, champs);
+      const ok = await majItem(ancien, champs);
+      if (ok && champs.titre && ancien.titre) await suivreRenommage(ancien.titre, champs.titre, item.id);
+      return ok;
     },
   });
+}
+
+/** Une note change de titre : les liens [[…]] des autres notes la suivent. */
+async function suivreRenommage(ancien, nouveau, id) {
+  const n = await renommerLiens(ancien, nouveau, id);
+  if (n) { toast(n > 1 ? `Liens mis à jour dans ${n} notes.` : 'Lien mis à jour dans 1 note.'); chargerBientot(); }
 }
 
 // ---------- titre et texte modifiables dans la fiche ----------
@@ -1266,7 +1367,10 @@ async function enregistrerEdition(c) {
   const ancien = { id: item.id };
   for (const k in champs) ancien[k] = item[k] ?? null;
   Object.assign(item, champs); // tout de suite, pour qu'un rechargement ne remette pas l'ancien texte
-  if (await majItem(ancien, champs)) toast('Enregistré.');
+  if (await majItem(ancien, champs)) {
+    toast('Enregistré.');
+    if (champ === 'titre' && ancien.titre && TYPES_NOTES.includes(item.type)) suivreRenommage(ancien.titre, v, item.id);
+  }
 }
 document.addEventListener('input', (e) => { if (e.target.matches?.('[data-edition]')) ajusterHauteurDe(e.target); });
 function quitterEdition(cle) {
@@ -1699,22 +1803,54 @@ document.addEventListener('click', (e) => {
   else if (b.dataset.checkPromouvoir) promouvoirLigne(b.dataset.checkPromouvoir);
   else supprimerLignesCochees(b.dataset.checkVider);
 });
-// Appui long sur une ligne de checklist : en faire une sous-tâche.
+// Appui long sur une ligne de checklist : en faire une sous-tâche ; sur un article de courses : le modifier.
 let appuiLong = null;
 document.addEventListener('pointerdown', (e) => {
   const t = e.target.closest('[data-check-texte]');
-  if (!t) return;
-  appuiLong = setTimeout(() => { appuiLong = 'fait'; promouvoirLigne(t.dataset.checkTexte); }, 650);
+  const a = !t && e.target.closest('#liste-courses label');
+  if (!t && !a) return;
+  const id = a && a.querySelector('[data-article-texte]')?.dataset.articleTexte;
+  if (a && !id) return;
+  appuiLong = setTimeout(() => { appuiLong = 'fait'; t ? promouvoirLigne(t.dataset.checkTexte) : editerArticle(id); }, 550);
+});
+// Article de courses en cours de modification : Entrée / ✓ enregistre, Échap / ✕ annule, cliquer ailleurs enregistre.
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-article-modifier], [data-article-annuler], [data-article-retirer]');
+  if (!b) return;
+  e.preventDefault();
+  if (b.dataset.articleModifier) editerArticle(b.dataset.articleModifier);
+  else if (b.dataset.articleRetirer) retirerArticle(b.dataset.articleRetirer);
+  else { articleEdite = null; afficherCourses(); }
+});
+document.addEventListener('submit', (e) => {
+  const f = e.target.closest('[data-article-form]');
+  if (!f) return;
+  e.preventDefault();
+  enregistrerArticle(f.dataset.articleForm, f.querySelector('input').value);
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || !e.target.closest('[data-article-champ]')) return;
+  e.preventDefault();
+  e.stopPropagation();
+  articleEdite = null;
+  afficherCourses();
+}, true);
+document.addEventListener('focusout', (e) => {
+  const c = e.target.closest?.('[data-article-champ]');
+  if (!c) return;
+  // Le focus part vers ✓ / ✕ / 🗑 du même article : ces boutons s'en occupent.
+  if (e.relatedTarget && c.form && c.form.contains(e.relatedTarget)) return;
+  setTimeout(() => { if (c.isConnected && articleEdite === c.dataset.articleChamp) enregistrerArticle(c.dataset.articleChamp, c.value); }, 0);
 });
 ['pointerup', 'pointercancel', 'pointerleave'].forEach((ev) => document.addEventListener(ev, () => {
   if (appuiLong && appuiLong !== 'fait') clearTimeout(appuiLong);
 }, true));
 document.addEventListener('click', (e) => {
   // Après un appui long, le relâchement ne doit pas cocher la ligne.
-  if (appuiLong === 'fait' && e.target.closest('.checklist label')) { e.preventDefault(); }
+  if (appuiLong === 'fait' && e.target.closest('.checklist label, #liste-courses label')) { e.preventDefault(); }
   if (appuiLong === 'fait') appuiLong = null;
 }, true);
-document.addEventListener('contextmenu', (e) => { if (e.target.closest('[data-check-texte]')) e.preventDefault(); });
+document.addEventListener('contextmenu', (e) => { if (e.target.closest('[data-check-texte], #liste-courses label')) e.preventDefault(); });
 
 document.addEventListener('change', (e) => {
   const coche = e.target.closest('[data-check-coche]');

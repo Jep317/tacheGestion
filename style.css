@@ -568,6 +568,18 @@ body.verrouille .barre-reduite .poignee { -webkit-app-region: no-drag; app-regio
 .courses li.coche label { opacity: .55; transition: opacity 3.5s ease-in; }
 .courses li.coche span { text-decoration: line-through; color: var(--discret); }
 .courses li.vide { color: var(--discret); padding: 16px 4px; }
+/* Modifier un article : ✏️ discret à droite (au survol sur ordinateur, toujours visible au doigt), ou appui long */
+.courses li:not(.vide) { display: flex; align-items: center; gap: 6px; border-bottom: 1px solid var(--ligne); }
+.courses li label { flex: 1; min-width: 0; border-bottom: 0; -webkit-touch-callout: none; }
+.courses li label span { overflow-wrap: anywhere; }
+.courses .article-modifier { border: 0; font-size: 14px; opacity: .35; }
+.courses .article-modifier:hover, .courses .article-modifier:focus-visible { opacity: 1; }
+@media (hover: hover) {
+  .courses .article-modifier { opacity: 0; }
+  .courses li:hover .article-modifier { opacity: .6; }
+}
+.courses li.edition form { flex: 1; display: flex; align-items: center; gap: 6px; padding: 8px 0; min-height: 48px; }
+.courses li.edition input { flex: 1; width: auto; height: auto; min-width: 0; padding: 8px 10px; font-size: 16px; border-radius: 8px; accent-color: auto; }
 .suggestions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 14px; }
 .suggestions:empty { display: none; }
 .suggestions button {
@@ -1014,3 +1026,36 @@ body.panneau3 .historique-haut { padding-right: 110px; }
   .historique-diff { font-size: 0; } .historique-diff input { margin: 0; }
   .historique-diff::after { content: "Changements"; font-size: 12.5px; }
 }
+/* Liens entre notes [[Titre]] et rétroliens (« Notes qui pointent ici ») */
+.article a.lien-note, .ecrivain-texte a.lien-note {
+  color: var(--accent); text-decoration: none; cursor: pointer;
+  border-bottom: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
+}
+.article a.lien-note:hover, .ecrivain-texte a.lien-note:hover { border-bottom-color: var(--accent); }
+.article a.lien-note.absent, .ecrivain-texte a.lien-note.absent { color: var(--discret); border-bottom-style: dashed; }
+.choix-lien {
+  position: fixed; z-index: 46; min-width: 240px; max-width: min(420px, calc(100vw - 16px));
+  background: var(--carte); border: 1px solid var(--ligne); border-radius: 10px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, .14); padding: 4px; display: grid;
+}
+.choix-lien[hidden] { display: none; }
+.choix-lien button {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 1px; text-align: left;
+  background: none; border: 0; border-radius: 7px; padding: 7px 10px; font: 14px/1.3 var(--ui); color: var(--texte);
+}
+.choix-lien button small { color: var(--discret); font-size: 11.5px; }
+.choix-lien button[aria-selected="true"], .choix-lien button:hover { background: var(--survol); }
+.choix-lien button.nouvelle { color: var(--discret); }
+.retroliens { margin-top: 56px; padding-top: 18px; border-top: 1px solid var(--ligne); font-family: var(--ui); }
+.retroliens[hidden] { display: none; }
+.retroliens h4 { margin: 0 0 10px; font: 600 12px/1.2 var(--ui); letter-spacing: .08em; text-transform: uppercase; color: var(--discret); }
+.retroliens h4 .compte, .retroliens-fiche .compte { color: var(--pale); font-weight: 400; }
+.retroliens ul, .retroliens-fiche ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.retroliens button {
+  background: none; border: 0; padding: 0; font: 600 16px/1.3 var(--serif); color: var(--texte); text-align: left; cursor: pointer;
+}
+.retroliens button:hover { color: var(--accent); }
+.retroliens p { margin: 2px 0 0; font-size: 13.5px; line-height: 1.45; color: var(--discret); }
+.retroliens-fiche ul { gap: 6px; margin-top: 4px; }
+.retroliens-fiche li { display: flex; flex-direction: column; }
+.retroliens-fiche .contexte-lien { font-size: 13px; color: var(--discret); line-height: 1.4; }

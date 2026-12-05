@@ -6,8 +6,14 @@ function echap(t) {
   return String(t ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
-/** Gras, italique, liens, barré, dans une ligne déjà échappée. */
+/** Gras, italique, liens, barré, liens entre notes [[…]], dans une ligne (échappée ici). */
 function enLigne(t) {
+  // Les liens [[Titre]] sont mis de côté pendant la mise en forme (un « _ » ou un « * » dans un titre ne doit rien casser).
+  const liens = [];
+  const sansLiens = String(t ?? '').replace(LIEN_NOTE, (_, cible, alias) => { liens.push(htmlLienNote(cible, alias)); return `${liens.length - 1}`; });
+  return formatLigne(sansLiens).replace(/(\d+)/g, (_, k) => liens[k]);
+}
+function formatLigne(t) {
   return echap(t)
     .replace(/\[([^\]\n]+)\]\((https?:\/\/[^)\s]+)\)/g, (_, txt, url) => `<a href="${url}" target="_blank" rel="noopener">${txt}</a>`)
     .replace(/\*\*([^*\n]+?)\*\*/g, '<strong>$1</strong>')
@@ -109,6 +115,93 @@ async function envoyerImage(fichier) {
   return PREFIXE + nom;
 }
 
+// ---------- liens entre notes (comme Obsidian) ----------
+// Dans le texte : « [[Titre d'une note]] » ou « [[Titre|texte affiché]] ». Le lien suit le titre (sans tenir compte
+// des majuscules) ; une note qui n'existe pas encore est créée au premier clic. Chaque note liste celles qui pointent vers elle.
+const LIEN_NOTE = /\[\[([^[\]\n|]+?)(?:\|([^[\]\n]+?))?\]\]/g;
+/** Titre comparable : sans majuscules ni espaces en trop. */
+export function cleTitre(t) { return String(t ?? '').normalize('NFC').replace(/\s+/g, ' ').trim().toLowerCase(); }
+/** Les titres (comparables) vers lesquels pointe un texte. */
+export function liensDe(md) {
+  const vus = new Set();
+  for (const m of String(md || '').matchAll(LIEN_NOTE)) { const k = cleTitre(m[1]); if (k) vus.add(k); }
+  return [...vus];
+}
+
+let reseau = null; // donné par l'appli (brancherLiens) : { notes(), ouvrir(note, titre, { depuisEcrivain, depuis }) }
+function notesConnues() { return (reseau?.notes() || []).filter((n) => n.titre); }
+/** La note qui porte ce titre (ou null). */
+export function noteDeTitre(titre) {
+  const k = cleTitre(titre);
+  return k ? notesConnues().find((n) => cleTitre(n.titre) === k) || null : null;
+}
+/** Les notes qui pointent vers cette note (rétroliens). */
+export function retroliens(note) {
+  const k = cleTitre(note?.titre);
+  if (!k) return [];
+  return notesConnues().filter((n) => n.id !== note.id && liensDe(n.details || n.texte_brut).includes(k));
+}
+
+function htmlLienNote(cible, alias) {
+  const titre = cible.replace(/\s+/g, ' ').trim();
+  const absent = reseau && !noteDeTitre(titre);
+  return `<a class="lien-note${absent ? ' absent' : ''}" href="#" data-note="${echap(titre)}" contenteditable="false"`
+    + ` title="${absent ? 'Pas encore de note « ' + echap(titre) + ' » : clic pour la créer' : 'Ouvrir « ' + echap(titre) + ' »'}">${echap((alias || titre).trim())}</a>`;
+}
+
+/** Remplace, dans un texte, les liens vers « ancien » par des liens vers « nouveau » (en gardant le texte affiché). */
+export function renommerDansTexte(md, ancien, nouveau) {
+  const k = cleTitre(ancien);
+  return String(md || '').replace(LIEN_NOTE, (tout, cible, alias) => (cleTitre(cible) === k ? `[[${nouveau}${alias ? '|' + alias : ''}]]` : tout));
+}
+
+/**
+ * Une note vient de changer de titre : les liens des autres notes la suivent.
+ * Renvoie le nombre de notes modifiées.
+ */
+export async function renommerLiens(ancien, nouveau, idNote) {
+  const k = cleTitre(ancien);
+  if (!client || !reseau || !k || !cleTitre(nouveau) || k === cleTitre(nouveau)) return 0;
+  // Une autre note porte encore l'ancien titre : les liens continuent de pointer vers elle.
+  if (notesConnues().some((n) => n.id !== idNote && cleTitre(n.titre) === k)) return 0;
+  let n = 0;
+  for (const note of reseau.notes()) {
+    if (note.id === idNote || !note.details || !liensDe(note.details).includes(k)) continue;
+    const details = renommerDansTexte(note.details, ancien, nouveau);
+    const { error } = await client.from('items').update({ details }).eq('id', note.id);
+    if (error) continue;
+    await client.from('journal').insert({ item_id: note.id, action: 'modifie', avant: { details: note.details }, apres: { details, lien_renomme: { ancien, nouveau } }, par: 'appli' });
+    note.details = details;
+    n++;
+  }
+  return n;
+}
+
+/** Crée la note d'un lien qui ne mène encore nulle part, rangée à côté de la note d'où l'on vient. */
+export async function creerNoteLiee(titre, depuis) {
+  if (!client) return null;
+  titre = titre.replace(/\s+/g, ' ').trim();
+  const ligne = { texte_brut: titre, titre, type: 'note', source: 'app' };
+  // Dans le même sujet (et groupe) que la note d'origine : déjà rangée. Sinon, à trier (Claude lui trouvera un sujet).
+  if (depuis?.projet) Object.assign(ligne, { projet: depuis.projet, groupe: depuis.groupe || null, etat: 'a_faire' });
+  const { data, error } = await client.from('items').insert(ligne).select('id').single();
+  if (error) return null;
+  await client.from('journal').insert({ item_id: data.id, action: 'cree', apres: { ...ligne, depuis_lien: depuis?.id || null }, par: 'appli' });
+  return { etat: 'a_trier', projet: null, groupe: null, details: null, ...ligne, id: data.id };
+}
+
+/** À appeler une fois par l'appli : les liens [[…]] deviennent cliquables partout où une note est affichée. */
+export function brancherLiens(r) {
+  reseau = r;
+  document.addEventListener('click', (e) => {
+    const a = e.target.closest?.('a.lien-note');
+    if (!a || a.closest('.ecrivain-texte')) return;
+    e.preventDefault();
+    e.stopPropagation();
+    reseau.ouvrir(noteDeTitre(a.dataset.note), a.dataset.note, { depuis: a.closest('[data-id]')?.dataset.id });
+  }, true);
+}
+
 /** Markdown simple -> HTML sûr (tout est échappé avant d'ajouter nos balises). */
 export function rendreMarkdown(md) {
   const lignes = String(md || '').replace(/\r\n?/g, '\n').split('\n');
@@ -148,6 +241,7 @@ export function rendreMarkdown(md) {
 export function texteSimple(md) {
   return String(md || '')
     .replace(/!\[[^\]\n]*\]\([^)\s]*\)/g, ' ')
+    .replace(LIEN_NOTE, (_, cible, alias) => (alias || cible).trim())
     .replace(/^\s{0,3}(#{1,3}|>|[-*•]|\d+[.)])\s+/gm, '')
     .replace(/^(-{3,}|\*{3,})$/gm, '')
     .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
@@ -169,6 +263,12 @@ function inlineMd(noeud) {
     const tag = n.tagName;
     const dedans = inlineMd(n);
     if (tag === 'FIGURE' || tag === 'IMG') { const src = n.dataset?.md; if (src) s += (s && !s.endsWith('\n') ? '\n' : '') + `![image](${src})\n`; continue; }
+    if (tag === 'A' && n.classList.contains('lien-note')) {
+      const cible = n.dataset.note || '';
+      const affiche = n.textContent.replace(/\s+/g, ' ').trim();
+      if (cible) s += `[[${cible}${affiche && affiche !== cible ? '|' + affiche : ''}]]`;
+      continue;
+    }
     if (tag === 'BR') s += '\n';
     else if (!dedans.trim()) s += dedans;
     else if (tag === 'B' || tag === 'STRONG' || (tag === 'SPAN' && /bold|[6-9]00/.test(n.style.fontWeight))) s += entourer(dedans, '**');
@@ -217,7 +317,7 @@ let ouvert = null;
  * Ouvre l'éditeur plein écran pour une note.
  * enregistrer({ titre, details }) est appelé pendant l'écriture (après une pause) et à la fermeture.
  */
-export function ouvrirEcrivain({ titre, details, enregistrer, fermer: quandFerme, libelleFin = 'Terminé', enGrand = null, noteId = null, restaure = null }) {
+export function ouvrirEcrivain({ id = null, titre, details, enregistrer, fermer: quandFerme, libelleFin = 'Terminé', enGrand = null, noteId = null, restaure = null }) {
   if (ouvert) ouvert.fermer();
   document.execCommand('defaultParagraphSeparator', false, 'p');
   const voile = document.createElement('div');
@@ -289,7 +389,7 @@ export function ouvrirEcrivain({ titre, details, enregistrer, fermer: quandFerme
     if (v.titre === dernier.titre && v.details === dernier.details) return;
     etatSauve.textContent = 'Enregistrement…';
     const ok = await enregistrer(v, dernier);
-    if (ok !== false) { dernier = v; etatSauve.textContent = 'Enregistré'; } else etatSauve.textContent = 'Non enregistré';
+    if (ok !== false) { dernier = v; etatSauve.textContent = 'Enregistré'; if (ouvert) majRetroliens(); } else etatSauve.textContent = 'Non enregistré';
   };
   const plusTard = () => { etatSauve.textContent = ''; clearTimeout(minuteur); minuteur = setTimeout(sauver, 1500); };
   compter();
@@ -512,12 +612,126 @@ export function ouvrirEcrivain({ titre, details, enregistrer, fermer: quandFerme
     insererImages(imgs);
   });
   // Un clic sur un lien pendant l'écriture ne quitte pas la note.
-  texte.addEventListener('click', (e) => { if (e.target.closest('a') && (e.ctrlKey || e.metaKey)) window.open(e.target.closest('a').href, '_blank', 'noopener'); });
-  const surSelection = () => { if (!ouvert) return; garderSelection(); marquerActif(); placerBarre(); };
+  texte.addEventListener('click', (e) => { if (e.target.closest('a:not(.lien-note)') && (e.ctrlKey || e.metaKey)) window.open(e.target.closest('a').href, '_blank', 'noopener'); });
+
+  // ---------- liens entre notes : « [[ » propose les titres des notes ; un clic sur un lien ouvre la note ----------
+  const suivreLien = async (cible) => {
+    if (!reseau) return;
+    await sauver();
+    reseau.ouvrir(noteDeTitre(cible), cible, { depuisEcrivain: true, depuis: id });
+  };
+  texte.addEventListener('click', (e) => {
+    const a = e.target.closest('a.lien-note');
+    if (!a) return;
+    e.preventDefault();
+    suivreLien(a.dataset.note);
+  });
+  const choixLien = document.createElement('div');
+  choixLien.className = 'choix-lien';
+  choixLien.setAttribute('role', 'listbox');
+  choixLien.setAttribute('aria-label', 'Lier une note');
+  choixLien.hidden = true;
+  voile.appendChild(choixLien);
+  let saisieLien = null; // { noeud, debut, fin, requete, items, k }
+  const chercherLien = () => {
+    const sel = getSelection();
+    if (!reseau || !sel.rangeCount || !sel.isCollapsed) return null;
+    const noeud = sel.anchorNode;
+    if (!noeud || noeud.nodeType !== 3 || !texte.contains(noeud)) return null;
+    const m = noeud.nodeValue.slice(0, sel.anchorOffset).match(/\[\[([^[\]\n|]{0,80})$/);
+    return m ? { noeud, debut: m.index, fin: sel.anchorOffset, requete: m[1] } : null;
+  };
+  const fermerChoix = () => { saisieLien = null; choixLien.hidden = true; };
+  const marquerChoix = () => choixLien.querySelectorAll('[data-k]').forEach((b) => b.setAttribute('aria-selected', String(+b.dataset.k === saisieLien.k)));
+  const majChoix = () => {
+    const s = chercherLien();
+    if (!s) { fermerChoix(); return; }
+    const q = cleTitre(s.requete);
+    const moi = cleTitre(champTitre.value);
+    const vus = new Set();
+    const trouves = notesConnues()
+      .map((n) => ({ n, k: cleTitre(n.titre) }))
+      .filter((x) => x.k !== moi && (!q || x.k.includes(q)))
+      .sort((a, b) => (b.k.startsWith(q) - a.k.startsWith(q)) || a.k.localeCompare(b.k, 'fr'))
+      .filter((x) => !vus.has(x.k) && vus.add(x.k))
+      .slice(0, 8)
+      .map((x) => ({ titre: x.n.titre.replace(/\s+/g, ' ').trim(), sujet: [x.n.projet, x.n.groupe].filter(Boolean).join(' › ') }));
+    const nom = s.requete.replace(/\s+/g, ' ').trim();
+    if (nom && !trouves.some((t) => cleTitre(t.titre) === q) && q !== moi) trouves.push({ titre: nom, nouvelle: true });
+    if (!trouves.length) { fermerChoix(); return; }
+    const k = saisieLien && saisieLien.requete === s.requete ? Math.min(saisieLien.k, trouves.length - 1) : 0;
+    saisieLien = { ...s, items: trouves, k };
+    choixLien.innerHTML = trouves.map((t, i) => `<button type="button" role="option" data-k="${i}" aria-selected="${i === k}"${t.nouvelle ? ' class="nouvelle"' : ''}>`
+      + (t.nouvelle ? `＋ Nouvelle note « ${echap(t.titre)} »` : `<span>${echap(t.titre)}</span>${t.sujet ? `<small>${echap(t.sujet)}</small>` : ''}`)
+      + '</button>').join('');
+    // Sous le curseur (au-dessus s'il n'y a pas la place).
+    let r = getSelection().getRangeAt(0).getBoundingClientRect();
+    if (!r.top && !r.left) r = (blocCourant() || texte).getBoundingClientRect();
+    choixLien.hidden = false;
+    const l = Math.min(Math.max(8, r.left - 12), innerWidth - choixLien.offsetWidth - 8);
+    let haut = r.bottom + 6;
+    if (haut + choixLien.offsetHeight > innerHeight - 8) haut = Math.max(8, r.top - choixLien.offsetHeight - 6);
+    choixLien.style.left = l + 'px';
+    choixLien.style.top = haut + 'px';
+  };
+  const insererLien = (t) => {
+    const s = saisieLien;
+    fermerChoix();
+    if (!s || !t || !s.noeud.isConnected) return;
+    const r = document.createRange();
+    r.setStart(s.noeud, s.debut);
+    r.setEnd(s.noeud, Math.min(s.fin, s.noeud.nodeValue.length));
+    r.deleteContents();
+    const tmp = document.createElement('span');
+    tmp.innerHTML = htmlLienNote(t.titre);
+    const a = tmp.firstChild;
+    const espace = document.createTextNode('\u00a0');
+    r.insertNode(espace);
+    r.insertNode(a);
+    const apres = document.createRange(); apres.setStart(espace, 1); apres.collapse(true);
+    const sel = getSelection(); sel.removeAllRanges(); sel.addRange(apres);
+    compter(); plusTard(); marquerActif();
+  };
+  choixLien.addEventListener('mousedown', (e) => e.preventDefault()); // garder le curseur dans le texte
+  choixLien.addEventListener('click', (e) => { const b = e.target.closest('[data-k]'); if (b && saisieLien) insererLien(saisieLien.items[+b.dataset.k]); });
+  // Sur la fenêtre, en capture : flèches, Entrée et Échap servent à la liste, sans fermer la note.
+  const clavierLien = (e) => {
+    if (!saisieLien || choixLien.hidden) return;
+    const n = saisieLien.items.length;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { saisieLien.k = (saisieLien.k + (e.key === 'ArrowDown' ? 1 : -1) + n) % n; marquerChoix(); }
+    else if (e.key === 'Enter' || e.key === 'Tab') insererLien(saisieLien.items[saisieLien.k]);
+    else if (e.key === 'Escape') fermerChoix();
+    else return;
+    e.preventDefault();
+    e.stopPropagation();
+  };
+  window.addEventListener('keydown', clavierLien, true);
+  texte.addEventListener('input', majChoix);
+  voile.querySelector('.ecrivain-page').addEventListener('scroll', fermerChoix);
+
+  // Rétroliens : sous le texte, les notes qui pointent vers celle-ci (avec la phrase où se trouve le lien).
+  const retro = document.createElement('aside');
+  retro.className = 'retroliens';
+  texte.after(retro);
+  const majRetroliens = () => {
+    const titreActuel = champTitre.value.replace(/\s+/g, ' ').trim();
+    const k = cleTitre(titreActuel);
+    const liste = reseau ? retroliens({ id, titre: titreActuel }) : [];
+    retro.hidden = !liste.length;
+    retro.innerHTML = liste.length ? `<h4>Notes qui pointent ici <span class="compte">${liste.length}</span></h4><ul>${liste.map((n) => {
+      const phrase = String(n.details || n.texte_brut || '').split('\n').find((l) => liensDe(l).includes(k)) || '';
+      const ctx = texteSimple(phrase);
+      return `<li><button type="button" data-retrolien="${echap(n.titre)}">${echap(n.titre)}</button>${ctx ? `<p>${echap(ctx.length > 160 ? ctx.slice(0, 160) + '…' : ctx)}</p>` : ''}</li>`;
+    }).join('')}</ul>` : '';
+  };
+  majRetroliens();
+  retro.addEventListener('click', (e) => { const b = e.target.closest('[data-retrolien]'); if (b) suivreLien(b.dataset.retrolien); });
+
+  const surSelection = () => { if (!ouvert) return; garderSelection(); marquerActif(); placerBarre(); if (saisieLien && !chercherLien()) fermerChoix(); };
   document.addEventListener('selectionchange', surSelection);
   voile.querySelector('.ecrivain-page').addEventListener('scroll', () => placerBarre());
 
-  champTitre.addEventListener('input', () => { hauteurTitre(); plusTard(); });
+  champTitre.addEventListener('input', () => { hauteurTitre(); plusTard(); majRetroliens(); });
   champTitre.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') {
       e.preventDefault();
@@ -532,6 +746,7 @@ export function ouvrirEcrivain({ titre, details, enregistrer, fermer: quandFerme
     ouvert = null;
     document.removeEventListener('selectionchange', surSelection);
     document.removeEventListener('keydown', echappe, true);
+    window.removeEventListener('keydown', clavierLien, true);
     if (envois.size) { etatSauve.textContent = 'Envoi de l\'image…'; await Promise.allSettled([...envois]); }
     await sauver();
     voile.remove();
@@ -575,6 +790,9 @@ export function ouvrirEcrivain({ titre, details, enregistrer, fermer: quandFerme
   marquerActif();
   return ouvert;
 }
+
+/** Ferme l'éditeur ouvert (en enregistrant), par exemple avant d'ouvrir une note liée. */
+export async function fermerEcrivain() { if (ouvert) await ouvert.fermer(); }
 
 // ---------- historique des versions (façon Notion / Evernote) ----------
 // Les versions sont gardées par la base (table note_versions) : au plus une toutes les 10 minutes

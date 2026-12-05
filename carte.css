@@ -240,3 +240,15 @@ body.glisse-en-cours, body.glisse-en-cours * { cursor: grabbing !important; }
   .tete-ligne { padding: 12px 8px 12px 10px; }
   .tete-ligne span:first-child { font-size: 13.5px; }
 }
+
+/* Liens entre notes ([[Titre]]) : de fins traits, discrets ; ceux de la note survolée ressortent. */
+.liens-notes { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; pointer-events: none; z-index: 4; }
+.liens-notes path {
+  fill: none; stroke: color-mix(in srgb, var(--texte) 30%, transparent);
+  stroke-width: var(--epaisseur, 1.2); vector-effect: non-scaling-stroke; stroke-linecap: round;
+  transition: stroke .15s, opacity .15s;
+}
+.liens-notes path.vers-reduit { stroke-dasharray: 4 4; }
+.liens-notes.survol path { opacity: .25; }
+.liens-notes.survol path.eclaire { opacity: 1; stroke: var(--accent); }
+body.glisse-en-cours .liens-notes { opacity: .3; }
