@@ -1084,3 +1084,10 @@ body.panneau #btn-avance, body.bureau #btn-avance { display: none; }
 .sequence-jour .item .titre { font-family: var(--serif); }
 .sequence-jour .seq-fini { margin: 4px 0 6px; color: var(--discret); font-family: var(--serif); font-style: italic; }
 .sequence-jour .seq-fini .lien { font-style: normal; margin-left: 6px; }
+
+/* Fiche seule (ouverte depuis la Carte) : rien d'autre que la fiche de l'élément. */
+body.fiche-seule .entete, body.fiche-seule #form-ajout, body.fiche-seule .pied, body.fiche-seule #vue-notes,
+body.fiche-seule #vue-courses, body.fiche-seule .btn-masquer, body.fiche-seule .btn-verrou, body.fiche-seule .btn-reduire,
+body.fiche-seule .barre-reduite, body.fiche-seule .btn-carte { display: none !important; }
+body.fiche-seule #vue-liste { display: block !important; }
+body.fiche-seule #contenu { padding-top: 6px; }

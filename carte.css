@@ -432,3 +432,11 @@ body.lien-en-cours, body.lien-en-cours * { cursor: crosshair !important; }
 .sequences-panneau input[type=checkbox] { width: auto; height: auto; margin: 0; flex: none; }
 .sequences-panneau .seq-case { flex: 1; }
 .seq-ligne input[type=time] { width: auto; flex: none; }
+
+/* Fiche complète d'une tâche : la page de l'appli en mode « fiche seule », dans le panneau de droite. */
+.apercu.avec-fiche { padding: 0; display: flex; flex-direction: column; overflow: hidden; width: min(480px, 100%); }
+.apercu.avec-fiche[hidden] { display: none; }
+.haut-fiche { display: flex; align-items: center; justify-content: space-between; padding: 10px 12px 6px 22px; border-bottom: 1px solid var(--ligne); }
+.haut-fiche span { font: 600 12px var(--ui); letter-spacing: .08em; text-transform: uppercase; color: var(--discret); }
+.haut-fiche .fermer-apercu { position: static; }
+.fiche-app { flex: 1; width: 100%; border: 0; background: var(--fond); }
