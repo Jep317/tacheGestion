@@ -1071,3 +1071,16 @@ body.panneau #btn-avance, body.bureau #btn-avance { display: none; }
 #zone-ics { margin: 6px 0 0 26px; }
 #lien-ics { flex: 1; min-width: 0; font-size: 12px; padding: 6px 8px; }
 .evenements .discret.petit { margin: 0 0 6px; }
+
+/* Séquences : le bloc des tâches du jour d'un plan de travail (liseré de la couleur de la séquence) */
+.sequence-jour { margin: 18px 0 6px; padding: 4px 0 2px 14px; border-left: 3px solid var(--seq, var(--accent)); }
+.sequence-jour h2 { margin: 0 0 2px; display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; font-size: 15px; font-weight: 400; }
+.sequence-jour .seq-titre {
+  all: unset; cursor: pointer; font-family: var(--serif); font-style: italic; font-size: 19px; font-weight: 600;
+  color: var(--seq, var(--accent));
+}
+.sequence-jour .seq-titre:hover, .sequence-jour .seq-titre:focus-visible { text-decoration: underline; }
+.sequence-jour .seq-prog { font-size: 13px; color: var(--discret); font-variant-numeric: tabular-nums; }
+.sequence-jour .item .titre { font-family: var(--serif); }
+.sequence-jour .seq-fini { margin: 4px 0 6px; color: var(--discret); font-family: var(--serif); font-style: italic; }
+.sequence-jour .seq-fini .lien { font-style: normal; margin-left: 6px; }

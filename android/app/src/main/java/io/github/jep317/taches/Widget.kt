@@ -9,6 +9,9 @@ import android.content.Intent
 import android.net.Uri
 import android.text.SpannableString
 import android.text.style.StyleSpan
+import android.text.style.ForegroundColorSpan
+import android.text.style.RelativeSizeSpan
+import android.text.style.TypefaceSpan
 import android.graphics.Typeface
 import android.view.View
 import android.widget.RemoteViews
@@ -234,6 +237,8 @@ class Fabrique(private val ctx: Context, private val widgetId: Int) : RemoteView
         class Tache(val item: Supabase.Item) : Ligne()
         class Info(val texte: String) : Ligne()
         class Courses(val restants: Int) : Ligne()
+        class Sequence(val id: String, val nom: String, val couleur: Int, val prog: String) : Ligne()
+        class SeqTache(val item: Supabase.Item, val couleur: Int) : Ligne()
     }
 
     private var lignes: List<Ligne> = emptyList()
@@ -350,6 +355,18 @@ class Fabrique(private val ctx: Context, private val widgetId: Int) : RemoteView
             liste.forEach { res += Ligne.Tache(it) }
         }
         rubrique("aujourdhui", "Aujourd'hui", prio, true, false)
+        // Séquences : un bloc par plan de travail, avec ses tâches du jour (le réglage s'ouvre dans la Carte).
+        val seqs = items.filter { it.sequenceId != null && it.sequenceNom != null && (it.sequenceJour != null || it.type == "sequence_fini") }
+            .groupBy { it.sequenceId!! }.values.sortedBy { it.first().sequenceOrdre }
+        for (g in seqs) {
+            val premiere = g.first()
+            val couleur = try { android.graphics.Color.parseColor(premiere.sequenceCouleur) } catch (_: Exception) { 0xFF3B7A6B.toInt() }
+            val duJour = g.filter { it.type != "sequence_fini" && (it.etat == "a_faire" || it.etat == "en_cours") }.sortedBy { it.sequenceRang }
+            res += Ligne.Sequence(premiere.sequenceId!!, premiere.sequenceNom!!, couleur,
+                "${premiere.seqFaites}/${premiere.seqTotal} · ${duJour.size + premiere.seqFaitesAujourdhui} auj.")
+            if (duJour.isEmpty()) res += Ligne.Info("✓ Tout est fait pour aujourd'hui.")
+            duJour.forEach { res += Ligne.SeqTache(it, couleur) }
+        }
         rubrique("a_trier", "À trier", items.filter { it.etat == "a_trier" }, true, false)
         fun horizon(cle: String) = items.filter { it.etat != "a_trier" && it.horizon == cle && it.type in listes }
         rubrique("maintenant", "Maintenant", horizon("maintenant"), true, true)
@@ -385,6 +402,28 @@ class Fabrique(private val ctx: Context, private val widgetId: Int) : RemoteView
                 setTextViewText(R.id.meta, when (l.restants) { 0 -> "Liste vide · toucher pour ajouter"; 1 -> "1 article"; else -> "${l.restants} articles" })
                 setViewVisibility(R.id.meta, View.VISIBLE)
                 setOnClickFillInIntent(R.id.ligne, Intent().putExtra("courses", true))
+            }
+            is Ligne.Sequence -> RemoteViews(ctx.packageName, R.layout.ligne_sujet).apply {
+                val t = SpannableString("▍Séquence · " + l.nom)
+                t.setSpan(ForegroundColorSpan(l.couleur), 0, t.length, 0)
+                t.setSpan(StyleSpan(Typeface.ITALIC), 1, t.length, 0)
+                t.setSpan(RelativeSizeSpan(0.85f), 0, t.length, 0)
+                setTextViewText(R.id.nom, t)
+                setTextViewText(R.id.compte, l.prog)
+                setOnClickFillInIntent(R.id.entete, Intent().putExtra("url", Supabase.APPLI_WEB + "carte.html?mode=taches&sequence=" + l.id))
+            }
+            is Ligne.SeqTache -> RemoteViews(ctx.packageName, R.layout.ligne_tache).apply {
+                val i = l.item
+                val t = SpannableString("▍ " + i.libelle)
+                t.setSpan(ForegroundColorSpan(l.couleur), 0, 1, 0)
+                t.setSpan(TypefaceSpan("serif"), 2, t.length, 0)
+                setTextViewText(R.id.titre, t)
+                val meta = Details.meta(i)
+                setTextViewText(R.id.meta, meta)
+                setViewVisibility(R.id.meta, if (meta.isEmpty()) View.GONE else View.VISIBLE)
+                setOnClickFillInIntent(R.id.ligne, Details.intention(i))
+                setTextViewText(R.id.rond, "○")
+                setOnClickFillInIntent(R.id.rond, Details.intention(i).putExtra("action", "terminer"))
             }
             is Ligne.Tache -> if (l.item.type == "note" || l.item.type == "idee") vueNote(l.item) else RemoteViews(ctx.packageName, R.layout.ligne_tache).apply {
                 val i = l.item
@@ -435,7 +474,9 @@ class RouteurActivity : android.app.Activity() {
         super.onCreate(etat)
         val cle = intent.getStringExtra("basculer")
         val widget = intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
+        val url = intent.getStringExtra("url")
         when {
+            url != null -> startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             cle != null && widget != AppWidgetManager.INVALID_APPWIDGET_ID -> WidgetTaches.basculerSection(this, widget, cle)
             intent.getStringExtra("action") == "terminer" && intent.getStringExtra("id") != null ->
                 startActivity(Intent(this, ConfirmerActivity::class.java).putExtras(intent))

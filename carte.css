@@ -351,3 +351,82 @@ body.lien-en-cours, body.lien-en-cours * { cursor: crosshair !important; }
 .pop-choix button.actuel { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .pastille { display: block; width: 14px; height: 14px; border-radius: 50%; background: var(--lien); }
 .apercu-type { display: flex; align-items: center; gap: 10px; margin: 10px 4px 0; padding: 10px; border-radius: 10px; background: var(--survol); font-size: 12.5px; color: var(--discret); }
+
+/* ---------- séquences ---------- */
+.tache-carte.seq { border-left: 4px solid var(--seq); }
+.tache-carte.seq h4 { font-family: var(--serif); font-weight: 600; }
+.tache-carte .seq-date { color: var(--seq); font-variant-numeric: tabular-nums; }
+/* Une ligne par séquence, en haut de la frise, avec un fin pointillé qui relie ses tâches */
+.tete-seq { all: unset; box-sizing: border-box; cursor: pointer; }
+.frise .tete-seq {
+  position: sticky; left: 0; z-index: 3; background: var(--fond);
+  padding: 16px 12px 16px 18px; border-bottom: 1px solid var(--ligne); border-left: 4px solid var(--teinte);
+  display: flex; flex-direction: column; gap: 2px;
+}
+.frise .tete-seq span:first-child { font: italic 650 16px/1.25 var(--serif); color: var(--teinte); }
+.frise .tete-seq:hover span:first-child, .frise .tete-seq:focus-visible span:first-child { text-decoration: underline; }
+.case-frise.ligne-seq {
+  background-image: linear-gradient(to right, color-mix(in srgb, var(--seq) 55%, transparent) 50%, transparent 0);
+  background-size: 8px 1.5px; background-repeat: repeat-x; background-position: 0 34px;
+}
+.case-frise.ligne-seq .tache-carte { position: relative; }
+
+.sequences-panneau { z-index: 29; }
+.sequences-panneau .seq-aide { font-size: 13.5px; color: var(--discret); line-height: 1.5; }
+.seq-cartes { display: flex; flex-direction: column; gap: 10px; margin: 16px 0; }
+.seq-carte {
+  all: unset; box-sizing: border-box; cursor: pointer; display: flex; flex-direction: column; gap: 3px;
+  padding: 12px 14px; border: 1px solid var(--ligne); border-left: 4px solid var(--seq); border-radius: 12px; background: var(--carte);
+}
+.seq-carte:hover { box-shadow: 0 4px 14px rgba(0, 0, 0, .08); }
+.seq-carte strong { font: italic 650 17px/1.3 var(--serif); color: var(--seq); }
+.seq-carte span { font-size: 13px; color: var(--discret); }
+.seq-retour { font-size: 13px; margin-bottom: 8px; }
+.seq-nom {
+  width: 100%; box-sizing: border-box; margin: 4px 0 14px; padding: 4px 0; border: 0; border-bottom: 1px solid var(--ligne);
+  background: none; color: var(--seq); font: italic 700 24px/1.25 var(--serif);
+}
+.seq-nom:focus { outline: none; border-bottom-color: var(--seq); }
+.seq-ligne { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 10px 0; flex-wrap: wrap; }
+.seq-ligne .etiquette { font-size: 14px; color: var(--discret); }
+.seq-couleurs { display: flex; gap: 6px; }
+.pastille-seq { width: 22px; height: 22px; border-radius: 50%; border: 2px solid transparent; padding: 0; cursor: pointer; }
+.pastille-seq.choisie { box-shadow: 0 0 0 2px var(--fond), 0 0 0 4px var(--texte); }
+.seq-jours, .seq-mode { display: flex; gap: 4px; }
+.seq-jours button, .seq-mode button, .seq-n button {
+  border: 1px solid var(--ligne); background: var(--fond); color: var(--texte); border-radius: 999px; cursor: pointer; font: inherit; font-size: 14px;
+}
+.seq-jours button { width: 32px; height: 32px; padding: 0; }
+.seq-mode button { padding: 6px 12px; }
+.seq-jours button[aria-pressed="true"], .seq-mode button[aria-pressed="true"] { background: var(--accent); color: var(--accent-texte); border-color: var(--accent); font-weight: 600; }
+.seq-n { display: flex; align-items: center; gap: 10px; }
+.seq-n button { width: 32px; height: 32px; padding: 0; font-size: 18px; }
+.seq-n strong { min-width: 20px; text-align: center; font-size: 17px; }
+.seq-case { display: flex; align-items: center; gap: 8px; font-size: 14.5px; cursor: pointer; }
+.seq-ligne input[type=time] { font: inherit; padding: 4px 8px; border: 1px solid var(--ligne); border-radius: 8px; background: var(--fond); color: var(--texte); }
+.seq-ligne input[type=time]:disabled { opacity: .4; }
+.seq-compte { text-transform: none; letter-spacing: 0; font-weight: 450; }
+.seq-taches { list-style: none; margin: 8px 0 14px; padding: 0; }
+.seq-taches li {
+  display: flex; align-items: center; gap: 8px; padding: 7px 4px; border-bottom: 1px solid var(--ligne); background: var(--fond);
+}
+.seq-taches li.du-jour .t { font-weight: 600; }
+.seq-taches li.tiree { box-shadow: 0 6px 18px rgba(0, 0, 0, .14); position: relative; z-index: 2; border-radius: 8px; }
+.seq-taches .poignee { cursor: grab; color: var(--pale); touch-action: none; padding: 0 2px; font-size: 16px; user-select: none; }
+.seq-taches .num { width: 22px; text-align: right; color: var(--pale); font-size: 13px; font-variant-numeric: tabular-nums; }
+.seq-taches .t { flex: 1; font-family: var(--serif); font-size: 15px; overflow-wrap: anywhere; }
+.seq-taches .date { font-size: 12.5px; color: var(--discret); white-space: nowrap; }
+.seq-taches .retirer { border: 0; background: none; color: var(--pale); cursor: pointer; width: 26px; height: 26px; border-radius: 50%; }
+.seq-taches .retirer:hover { background: var(--survol); color: var(--texte); }
+.seq-ajout, .seq-existante {
+  width: 100%; box-sizing: border-box; font: inherit; font-size: 14.5px; padding: 8px 10px;
+  border: 1px solid var(--ligne); border-radius: 10px; background: var(--fond); color: var(--texte);
+}
+.seq-boutons { text-align: right; margin: 6px 0 12px; }
+.seq-faites { margin-top: 18px; font-size: 14px; color: var(--discret); }
+.seq-faites li { text-decoration: line-through; color: var(--pale); }
+.seq-supprimer { margin-top: 26px; text-align: center; }
+.seq-supprimer .lien { color: var(--alerte); }
+.sequences-panneau input[type=checkbox] { width: auto; height: auto; margin: 0; flex: none; }
+.sequences-panneau .seq-case { flex: 1; }
+.seq-ligne input[type=time] { width: auto; flex: none; }
