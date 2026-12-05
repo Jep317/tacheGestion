@@ -16,6 +16,99 @@ function enLigne(t) {
     .replace(/~~([^~\n]+?)~~/g, '<s>$1</s>');
 }
 
+// ---------- images ----------
+// Une image est rangée sur sa propre ligne : « ![image](images/2026-12/xxxx.webp) ».
+// « images/… » = fichier du stockage Supabase privé (bucket « images », lisible seulement par le compte autorisé) ;
+// une adresse https://… est affichée telle quelle.
+const LIGNE_IMAGE = /^!\[([^\]\n]*)\]\(((?:images\/|https:\/\/)[^)\s]+)\)$/;
+const PREFIXE = 'images/';
+
+function figureImage(src, alt = '') {
+  const prive = src.startsWith(PREFIXE);
+  const img = prive ? `<img data-stockage="${echap(src)}" alt="${echap(alt)}" loading="lazy">` : `<img src="${echap(src)}" alt="${echap(alt)}" loading="lazy" referrerpolicy="no-referrer">`;
+  return `<figure class="note-image" contenteditable="false" data-md="${echap(src)}">${img}</figure>`;
+}
+
+let client = null;               // client Supabase, donné par l'appli (brancherImages)
+const adresses = new Map();      // chemin -> { url, expire } (adresses signées ou images locales qu'on vient de coller)
+
+async function remplirImages(racine = document) {
+  if (!client) return;
+  const imgs = [...racine.querySelectorAll('img[data-stockage]:not([src])')];
+  if (!imgs.length) return;
+  const maintenant = Date.now();
+  const manquants = [...new Set(imgs.map((i) => i.dataset.stockage))]
+    .filter((c) => !(adresses.get(c)?.expire > maintenant));
+  if (manquants.length) {
+    const { data } = await client.storage.from('images').createSignedUrls(manquants.map((c) => c.slice(PREFIXE.length)), 6 * 3600);
+    (data || []).forEach((d, k) => { if (d?.signedUrl) adresses.set(manquants[k], { url: d.signedUrl, expire: maintenant + 5 * 3600 * 1000 }); });
+  }
+  for (const i of imgs) { const a = adresses.get(i.dataset.stockage); if (a && !i.getAttribute('src')) i.src = a.url; }
+}
+
+/** À appeler une fois par l'appli : les images des notes s'affichent dès qu'elles apparaissent à l'écran. */
+export function brancherImages(sb) {
+  client = sb;
+  let prevu = false;
+  new MutationObserver(() => {
+    if (prevu) return;
+    prevu = true;
+    requestAnimationFrame(() => { prevu = false; remplirImages().catch(() => {}); });
+  }).observe(document.body, { childList: true, subtree: true });
+  remplirImages().catch(() => {});
+  // Clic sur une image (double-clic pendant l'écriture) : on la voit en grand.
+  document.addEventListener('click', (e) => {
+    const img = e.target.closest?.('.note-image img');
+    if (img && img.src && !img.closest('.ecrivain-texte')) { e.preventDefault(); e.stopPropagation(); agrandirImage(img.src); }
+  }, true);
+  document.addEventListener('dblclick', (e) => {
+    const img = e.target.closest?.('.ecrivain-texte .note-image img');
+    if (img && img.src) agrandirImage(img.src);
+  });
+}
+
+function agrandirImage(src) {
+  const v = document.createElement('div');
+  v.className = 'visionneuse';
+  v.setAttribute('role', 'dialog');
+  v.setAttribute('aria-label', 'Image en grand');
+  v.innerHTML = '<img alt=""><button type="button" class="visionneuse-fermer" aria-label="Fermer">×</button>';
+  v.querySelector('img').src = src;
+  const fermer = () => { v.remove(); window.removeEventListener('keydown', clavier, true); };
+  // Sur la fenêtre, en capture : Échap ferme l'image sans fermer la note.
+  const clavier = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); fermer(); } };
+  window.addEventListener('keydown', clavier, true);
+  v.addEventListener('click', fermer);
+  document.body.appendChild(v);
+}
+
+/** Réduit une image collée (capture d'écran) et l'envoie dans le stockage. Renvoie « images/… ». */
+async function envoyerImage(fichier) {
+  if (!client) throw new Error('pas de connexion');
+  let blob = fichier;
+  if (fichier.type !== 'image/gif') {
+    const bmp = await createImageBitmap(fichier);
+    const max = 1800;
+    const r = Math.min(1, max / bmp.width);
+    const c = document.createElement('canvas');
+    c.width = Math.round(bmp.width * r); c.height = Math.round(bmp.height * r);
+    const ctx = c.getContext('2d');
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(bmp, 0, 0, c.width, c.height);
+    bmp.close?.();
+    const webp = await new Promise((ok) => c.toBlob(ok, 'image/webp', 0.88));
+    if (webp && webp.type === 'image/webp' && webp.size < fichier.size * 1.2) blob = webp;
+    else if (r < 1) blob = await new Promise((ok) => c.toBlob(ok, 'image/png'));
+  }
+  const ext = { 'image/webp': 'webp', 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif' }[blob.type] || 'png';
+  const d = new Date();
+  const nom = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}/${crypto.randomUUID()}.${ext}`;
+  const { error } = await client.storage.from('images').upload(nom, blob, { contentType: blob.type || 'image/png', cacheControl: '31536000' });
+  if (error) throw error;
+  adresses.set(PREFIXE + nom, { url: URL.createObjectURL(blob), expire: Infinity });
+  return PREFIXE + nom;
+}
+
 /** Markdown simple -> HTML sûr (tout est échappé avant d'ajouter nos balises). */
 export function rendreMarkdown(md) {
   const lignes = String(md || '').replace(/\r\n?/g, '\n').split('\n');
@@ -32,6 +125,7 @@ export function rendreMarkdown(md) {
     const l = brute.replace(/\s+$/, '');
     let m;
     if (!l.trim()) { fermer(); continue; }
+    if ((m = l.trim().match(LIGNE_IMAGE))) { fermer(); out.push(figureImage(m[2], m[1])); continue; }
     if ((m = l.match(/^(#{1,3})\s+(.*)$/))) { fermer(); out.push(m[1].length === 3 ? `<h3>${enLigne(m[2])}</h3>` : `<h2>${enLigne(m[2])}</h2>`); continue; }
     if (/^(-{3,}|\*{3,})$/.test(l.trim())) { fermer(); out.push('<hr>'); continue; }
     if ((m = l.match(/^>\s?(.*)$/))) { if (para.length || liste) { const c = citation; citation = []; fermer(); citation = c; } citation.push(m[1]); continue; }
@@ -53,6 +147,7 @@ export function rendreMarkdown(md) {
 /** Le texte sans les marques de mise en forme (aperçu dans la liste, comptage de mots). */
 export function texteSimple(md) {
   return String(md || '')
+    .replace(/!\[[^\]\n]*\]\([^)\s]*\)/g, ' ')
     .replace(/^\s{0,3}(#{1,3}|>|[-*•]|\d+[.)])\s+/gm, '')
     .replace(/^(-{3,}|\*{3,})$/gm, '')
     .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
@@ -73,6 +168,7 @@ function inlineMd(noeud) {
     if (n.nodeType !== 1) continue;
     const tag = n.tagName;
     const dedans = inlineMd(n);
+    if (tag === 'FIGURE' || tag === 'IMG') { const src = n.dataset?.md; if (src) s += (s && !s.endsWith('\n') ? '\n' : '') + `![image](${src})\n`; continue; }
     if (tag === 'BR') s += '\n';
     else if (!dedans.trim()) s += dedans;
     else if (tag === 'B' || tag === 'STRONG' || (tag === 'SPAN' && /bold|[6-9]00/.test(n.style.fontWeight))) s += entourer(dedans, '**');
@@ -99,6 +195,7 @@ export function htmlVersMarkdown(racine) {
     if (n.nodeType !== 1) continue;
     const tag = n.tagName;
     const txt = inlineMd(n).replace(/\n+$/, '');
+    if (tag === 'FIGURE') { if (n.dataset.md) ajouter(`![image](${n.dataset.md})`); continue; }
     if (tag === 'H1' || tag === 'H2') { if (txt.trim()) ajouter('## ' + txt.replace(/\n/g, ' ').trim()); }
     else if (tag === 'H3' || tag === 'H4') { if (txt.trim()) ajouter('### ' + txt.replace(/\n/g, ' ').trim()); }
     else if (tag === 'BLOCKQUOTE') { if (txt.trim()) ajouter(txt.split('\n').map((l) => '> ' + l).join('\n')); }
@@ -168,6 +265,16 @@ export function ouvrirEcrivain({ titre, details, enregistrer, fermer: quandFerme
   const etatSauve = voile.querySelector('.etat-sauve');
   champTitre.value = titre || '';
   texte.innerHTML = rendreMarkdown(details) || '<p><br></p>';
+  // Pendant l'écriture, chaque image a sa petite croix pour la retirer.
+  const croix = (fig) => {
+    if (fig.querySelector('.retirer-image')) return;
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'retirer-image'; b.title = 'Retirer l\'image'; b.textContent = '×';
+    b.addEventListener('mousedown', (e) => e.preventDefault());
+    b.addEventListener('click', (e) => { e.preventDefault(); fig.remove(); if (!texte.firstElementChild) texte.innerHTML = '<p><br></p>'; compter(); plusTard(); });
+    fig.appendChild(b);
+  };
+  texte.querySelectorAll('.note-image').forEach(croix);
 
   const hauteurTitre = () => { champTitre.style.height = 'auto'; champTitre.style.height = champTitre.scrollHeight + 'px'; };
   hauteurTitre();
@@ -350,11 +457,58 @@ export function ouvrirEcrivain({ titre, details, enregistrer, fermer: quandFerme
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); format('lien'); }
   });
   texte.addEventListener('input', () => { compter(); plusTard(); marquerActif(); });
-  // Coller : seulement le texte (pas les couleurs et polices d'une page web).
+  // Image collée ou déposée (capture d'écran…) : elle s'affiche tout de suite, et part dans le stockage en fond.
+  const envois = new Set(); // images encore en route : on les attend avant de fermer la note
+  const fichiersImages = (dt) => [...(dt?.items || [])].filter((x) => x.kind === 'file' && x.type.startsWith('image/')).map((x) => x.getAsFile()).filter(Boolean);
+  const insererImages = (fichiers) => {
+    let b = blocCourant();
+    for (const f of fichiers) {
+      const fig = document.createElement('figure');
+      fig.className = 'note-image envoi';
+      fig.contentEditable = 'false';
+      const img = document.createElement('img');
+      img.alt = '';
+      img.src = URL.createObjectURL(f);
+      fig.appendChild(img);
+      // Dans un paragraphe vide, l'image prend sa place ; sinon elle se met juste après le paragraphe en cours.
+      const vide = b && b.tagName === 'P' && !b.textContent.trim() && !b.querySelector('img');
+      if (vide) b.replaceWith(fig); else if (b) b.after(fig); else texte.appendChild(fig);
+      croix(fig);
+      b = fig;
+      etatSauve.textContent = 'Envoi de l\'image…';
+      const envoi = envoyerImage(f).then((chemin) => {
+        fig.dataset.md = chemin;
+        fig.classList.remove('envoi');
+        compter(); plusTard();
+      }).catch(() => {
+        fig.remove();
+        etatSauve.textContent = 'Image non envoyée (connexion ?)';
+      }).finally(() => envois.delete(envoi));
+      envois.add(envoi);
+    }
+    // Un paragraphe vide après l'image pour continuer à écrire.
+    let suite = b.nextElementSibling;
+    if (!suite || suite.tagName === 'FIGURE') { suite = document.createElement('p'); suite.appendChild(document.createElement('br')); b.after(suite); }
+    curseurDans(suite, false);
+    marquerActif();
+  };
+  // Coller : seulement le texte (pas les couleurs et polices d'une page web), ou une image.
   texte.addEventListener('paste', (e) => {
     e.preventDefault();
-    const t = (e.clipboardData || window.clipboardData).getData('text/plain');
+    const cd = e.clipboardData || window.clipboardData;
+    const imgs = fichiersImages(cd);
+    if (imgs.length) { insererImages(imgs); return; }
+    const t = cd.getData('text/plain');
     document.execCommand('insertText', false, t);
+  });
+  texte.addEventListener('dragover', (e) => { if ([...(e.dataTransfer?.items || [])].some((x) => x.kind === 'file')) e.preventDefault(); });
+  texte.addEventListener('drop', (e) => {
+    const imgs = fichiersImages(e.dataTransfer);
+    if (!imgs.length) return;
+    e.preventDefault();
+    const pos = document.caretRangeFromPoint?.(e.clientX, e.clientY);
+    if (pos) { const s = getSelection(); s.removeAllRanges(); s.addRange(pos); }
+    insererImages(imgs);
   });
   // Un clic sur un lien pendant l'écriture ne quitte pas la note.
   texte.addEventListener('click', (e) => { if (e.target.closest('a') && (e.ctrlKey || e.metaKey)) window.open(e.target.closest('a').href, '_blank', 'noopener'); });
@@ -377,6 +531,7 @@ export function ouvrirEcrivain({ titre, details, enregistrer, fermer: quandFerme
     ouvert = null;
     document.removeEventListener('selectionchange', surSelection);
     document.removeEventListener('keydown', echappe, true);
+    if (envois.size) { etatSauve.textContent = 'Envoi de l\'image…'; await Promise.allSettled([...envois]); }
     await sauver();
     voile.remove();
     document.body.classList.remove('ecrivain-ouvert');

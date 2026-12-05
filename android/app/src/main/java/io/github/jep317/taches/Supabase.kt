@@ -80,6 +80,24 @@ object Supabase {
         }
     }
 
+    /** Une image d'une note : « images/… » vient du stockage privé (avec le jeton), https://… directement. */
+    fun image(ctx: Context, src: String): ByteArray {
+        val prive = src.startsWith("images/")
+        val adresse = if (prive) URL_PROJET + "/storage/v1/object/authenticated/" + src.split('/').joinToString("/") { enc(it) } else src
+        val c = URL(adresse).openConnection() as HttpURLConnection
+        try {
+            c.connectTimeout = 15000
+            c.readTimeout = 30000
+            c.setRequestProperty("User-Agent", "Taches-Android/1.0")
+            if (prive) { c.setRequestProperty("apikey", CLE); c.setRequestProperty("Authorization", "Bearer ${jeton(ctx)}") }
+            val code = c.responseCode
+            if (code !in 200..299) throw ErreurApi(code, "Image : erreur $code")
+            return c.inputStream.use { it.readBytes() }
+        } finally {
+            c.disconnect()
+        }
+    }
+
     private fun messageErreur(texte: String, code: Int): String = try {
         val o = JSONObject(texte)
         o.optString("error_description").ifBlank { o.optString("msg") }.ifBlank { o.optString("message") }
