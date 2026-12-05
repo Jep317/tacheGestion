@@ -1060,11 +1060,12 @@ function zoomerFrise(facteur, cx, cy, depart = zoomFrise) {
   ecrire('carte.zoomFrise', String(Math.round(z * 1000) / 1000));
 }
 $('#vue-carte-taches').addEventListener('wheel', (e) => {
-  // Maj + molette : défilement horizontal ; pavé tactile à deux doigts (de côté) : défilement normal.
-  if (e.shiftKey || (!e.ctrlKey && e.deltaMode === 0 && Math.abs(e.deltaX) > 0)) return;
+  // Comme partout sur PC : molette = défiler (Maj = de côté) ; Ctrl + molette ou pincement du pavé tactile = zoomer.
+  if (!e.ctrlKey) return;
   e.preventDefault();
   const r = e.currentTarget.getBoundingClientRect();
-  zoomerFrise(Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0018)), e.clientX - r.left, e.clientY - r.top);
+  const pas = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY;
+  zoomerFrise(Math.exp(-pas * (Math.abs(pas) >= 50 ? 0.0018 : 0.01)), e.clientX - r.left, e.clientY - r.top);
 }, { passive: false });
 // Deux doigts sur la frise : on pince pour zoomer (le navigateur ne zoome pas la page).
 let pinceFrise = null;
