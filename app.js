@@ -107,6 +107,7 @@ function afficherSelonSession(session) {
       .on('postgres_changes', { event: '*', schema: 'public', table: 'checklist' }, chargerBientot)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'propositions' }, chargerBientot)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'questions' }, chargerBientot)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'agenda_evenements' }, chargerBientot)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'articles_courses' }, chargerBientot)
       .subscribe();
     actionsDeLancement();
@@ -153,9 +154,9 @@ function chargerBientot() { clearTimeout(minuteurCharger); minuteurCharger = set
 async function charger() {
   // Pendant un glisser-déposer, on ne redessine pas la liste sous le doigt : on recharge au lâcher.
   if (glisse) { glisse.recharger = true; return; }
-  const [items, cats, liens, lignes, props, articles, rappels, questions] = await Promise.all([
+  const [items, cats, liens, lignes, props, articles, rappels, questions, reglagesAgenda, evenements] = await Promise.all([
     sb.from('items')
-      .select('id, texte_brut, titre, details, type, categorie_id, horizon, etat, theme, projet, groupe, ordre, echeance, echeance_heure, recurrence, cree_le, parent_id, priorite_jour, priorite_rang, priorite_raison, special')
+      .select('id, texte_brut, titre, details, type, categorie_id, horizon, etat, theme, projet, groupe, ordre, echeance, echeance_heure, recurrence, cree_le, parent_id, priorite_jour, priorite_rang, priorite_raison, special, agenda')
       .in('etat', ['a_trier', 'a_faire', 'en_cours'])
       .order('ordre', { ascending: true, nullsFirst: false })
       .order('cree_le', { ascending: true }),
@@ -168,6 +169,9 @@ async function charger() {
     sb.from('rappels').select('id, item_id, titre, texte, quand, relatif_min')
       .gte('quand', new Date(Date.now() - 3600e3).toISOString()).order('quand'),
     sb.from('questions').select('id, item_id, question, choix').eq('statut', 'en_attente').order('cree_le'),
+    sb.from('agenda_reglages').select('*').maybeSingle(),
+    sb.from('agenda_evenements').select('event_id, titre, jour, heure').eq('statut', 'propose')
+      .gte('jour', aujourdhui()).order('jour').order('heure', { nullsFirst: true }),
   ]);
   const error = items.error || cats.error || liens.error || lignes.error || rappels.error;
   if (error) { toast('Impossible de charger la liste : ' + error.message); return; }
@@ -195,6 +199,9 @@ async function charger() {
   // Les propositions ne sont pas bloquantes : si la table manque, on affiche quand même la liste.
   etat.propositions = (props.data || []).filter((p) => etat.items.some((i) => i.id === p.item_id));
   etat.questions = questions.data || []; // non bloquant non plus
+  etat.agenda = reglagesAgenda.data || null; // agenda et mails : non bloquant
+  etat.evenements = evenements.data || [];
+  if (!$('#dlg-avance').hidden) afficherAvance();
   if (etat.filtre !== 'tout' && etat.filtre !== 'aucune' && !categorie(etat.filtre)) etat.filtre = 'tout';
   afficherFiltres();
   afficher();
@@ -1089,6 +1096,80 @@ async function repondreQuestion(id, choix) {
   await charger();
 }
 
+// ---------- événements de l'agenda proposés par Claude (chaque matin) ----------
+const JOURS_COURTS = ['dim.', 'lun.', 'mar.', 'mer.', 'jeu.', 'ven.', 'sam.'];
+function quandEvenement(e) {
+  const d = dateDe(e.jour);
+  return `${JOURS_COURTS[d.getDay()]} ${d.getDate()}/${d.getMonth() + 1}` + (e.heure ? ' · ' + heureCourte(e.heure) : '');
+}
+function blocEvenements() {
+  const es = etat.evenements || [];
+  if (!es.length || BUREAU) return '';
+  return `<section class="questions evenements">
+    <h2>Dans ton agenda</h2>
+    <p class="discret petit">Ajouter ces événements à tes tâches ?</p>
+    ${es.map((e) => `<div class="question" data-evenement="${echap(e.event_id)}">
+      <div class="texte">📅 ${echap(e.titre)} <span class="discret">· ${quandEvenement(e)}</span></div>
+      <div class="choix"><button type="button" class="principal" data-evt="1">Ajouter aux tâches</button><button type="button" class="lien" data-evt="0">Non</button></div>
+    </div>`).join('')}
+  </section>`;
+}
+document.addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-evt]');
+  const q = b?.closest('[data-evenement]');
+  if (!q) return;
+  q.classList.add('traitee');
+  const { data, error } = await sb.rpc('repondre_evenement', { p_event_id: q.dataset.evenement, p_oui: b.dataset.evt === '1' });
+  if (error) toast('Réponse impossible : ' + error.message);
+  else if (data === 'ajoute') toast('Ajouté : Claude le range au prochain passage.');
+  charger();
+});
+
+// ---------- réglages avancés : agenda, lien ICS, mails (web seulement, pas dans les panneaux) ----------
+const URL_ICS = SUPABASE_URL + '/functions/v1/agenda-ics?jeton=';
+function afficherAvance() {
+  const a = etat.agenda;
+  const f = $('#form-avance');
+  if (!a) { $('#avance-indispo').hidden = false; f.hidden = true; return; }
+  $('#avance-indispo').hidden = true; f.hidden = false;
+  for (const k of ['synchro_claude', 'lecture_claude', 'flux_ics', 'mails_claude']) f.elements[k].checked = !!a[k];
+  f.elements.toutes_echeances.value = a.toutes_echeances ? '1' : '0';
+  if (document.activeElement !== f.elements.calendrier) f.elements.calendrier.value = a.calendrier === 'primary' ? '' : a.calendrier;
+  if (document.activeElement !== f.elements.mails_libelle) f.elements.mails_libelle.value = a.mails_libelle || 'Tâches';
+  $('#zone-ics').hidden = !a.flux_ics;
+  $('#lien-ics').value = URL_ICS + a.jeton;
+}
+async function majAvance(champs, message) {
+  const { error } = await sb.from('agenda_reglages').update({ ...champs, modifie_le: new Date().toISOString() }).eq('id', 1);
+  if (error) { toast('Réglage impossible : ' + error.message); afficherAvance(); return; }
+  Object.assign(etat.agenda, champs);
+  afficherAvance();
+  afficher();
+  if (message) toast(message);
+}
+function ouvrirAvance() { $('#dlg-avance').hidden = false; afficherAvance(); }
+function fermerAvance() { $('#dlg-avance').hidden = true; }
+$('#btn-avance').addEventListener('click', ouvrirAvance);
+$('#btn-fermer-avance').addEventListener('click', fermerAvance);
+$('#dlg-avance').addEventListener('click', (e) => { if (e.target.id === 'dlg-avance') fermerAvance(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#dlg-avance').hidden) fermerAvance(); });
+$('#form-avance').addEventListener('submit', (e) => e.preventDefault());
+$('#form-avance').addEventListener('change', (e) => {
+  const c = e.target;
+  if (c.type === 'checkbox') majAvance({ [c.name]: c.checked });
+  else if (c.name === 'toutes_echeances') majAvance({ toutes_echeances: c.value === '1' });
+  else if (c.name === 'calendrier') majAvance({ calendrier: c.value.trim() || 'primary' }, 'Agenda enregistré.');
+  else if (c.name === 'mails_libelle') majAvance({ mails_libelle: c.value.trim() || 'Tâches' }, 'Libellé enregistré.');
+});
+$('#btn-copier-ics').addEventListener('click', async () => {
+  try { await navigator.clipboard.writeText($('#lien-ics').value); toast('Lien copié.'); }
+  catch { $('#lien-ics').select(); toast('Lien sélectionné : copie-le avec Ctrl+C.'); }
+});
+$('#btn-nouveau-ics').addEventListener('click', () => {
+  if (!confirm('Créer un nouveau lien ? L\'ancien cessera de marcher : il faudra mettre le nouveau dans ton agenda.')) return;
+  majAvance({ jeton: crypto.randomUUID() }, 'Nouveau lien créé.');
+});
+
 // ---------- revue de la semaine ----------
 const NOMS_HORIZONS = Object.fromEntries(HORIZONS.map((h) => [h.cle, h.nom]));
 function libelleProposition(p) {
@@ -1149,7 +1230,7 @@ function afficher() {
   for (const h of HORIZONS) {
     html += section(h.cle, h.nom, liste.filter((i) => i.etat !== 'a_trier' && i.horizon === h.cle && TYPES_LISTE.includes(i.type) && visibleSeule(i, visibles)), h.ouvert);
   }
-  html = blocQuestions() + bandeauRevue() + blocAujourdhui() + html;
+  html = blocQuestions() + blocEvenements() + bandeauRevue() + blocAujourdhui() + html;
   if (BUREAU) {
     const maintenant = new Date();
     html = `<div class="date-bureau">${maintenant.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' })}</div>` + html;
@@ -1509,12 +1590,30 @@ function blocPlanif(i) {
     + `<div class="ligne-planif"><span class="etiquette">Échéance</span><input type="date" value="${i.echeance || ''}" data-echeance-de="${i.id}" aria-label="Date d'échéance">`
     + `<input type="time" value="${(i.echeance_heure || '').slice(0, 5)}" data-heure-de="${i.id}" aria-label="Heure (facultative)" ${i.echeance ? '' : 'disabled'}>`
     + (i.echeance ? `<button type="button" class="lien" data-sans-echeance="${i.id}" aria-label="Retirer l'échéance">✕</button>` : '') + `</div>`
+    + ligneAgenda(i)
     + `<div class="ligne-planif"><span class="etiquette">Répéter</span><select data-repeter-de="${i.id}">${options}</select></div>${repet}`
     + `<div class="ligne-planif"><span class="etiquette">Rappel</span><select data-rappel-de="${i.id}"><option value="">Ajouter un rappel…</option>${choix.map(([v, t]) => `<option value="${v}">${t}</option>`).join('')}</select></div>`
     + `<div class="ligne-planif" hidden data-libre-zone="${i.id}"><input type="datetime-local" data-rappel-libre-de="${i.id}" aria-label="Date et heure du rappel"></div>`
     + (rappels ? `<ul class="rappels">${rappels}</ul>` : '')
     + `</div>`;
 }
+
+// 📅 Dans l'agenda : seulement si l'agenda est branché (Claude ou lien ICS) dans les réglages avancés.
+function agendaActif() { const a = etat.agenda; return !!(a && (a.synchro_claude || a.flux_ics)); }
+function ligneAgenda(i) {
+  if (!i.echeance || !agendaActif() || !['tache', 'course'].includes(i.type)) return '';
+  if (etat.agenda.toutes_echeances) return `<div class="ligne-planif"><span class="etiquette">Agenda</span><span class="discret petit">📅 Oui (toutes les tâches datées y vont)</span></div>`;
+  return `<div class="ligne-planif"><span class="etiquette">Agenda</span><label class="coche-reglage"><input type="checkbox" data-agenda-de="${i.id}" ${i.agenda ? 'checked' : ''}> 📅 Dans l'agenda</label></div>`;
+}
+document.addEventListener('change', (e) => {
+  const id = e.target.dataset?.agendaDe;
+  const item = id && etat.items.find((i) => i.id === id);
+  if (!item) return;
+  const oui = e.target.checked;
+  majItem(item, { agenda: oui }, oui
+    ? (etat.agenda.flux_ics && !etat.agenda.synchro_claude ? 'Ajoutée au lien d\'agenda.' : 'Claude la mettra dans ton agenda au prochain passage.')
+    : 'Retirée de l\'agenda.');
+});
 
 async function majItem(item, champs, message) {
   const avant = Object.fromEntries(Object.keys(champs).map((k) => [k, item[k] ?? null]));
