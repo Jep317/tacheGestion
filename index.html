@@ -63,6 +63,7 @@
 
     <footer class="pied">
       <a class="lien" href="telechargements.html" target="_blank" rel="noopener">Installer les applis</a>
+      <button type="button" id="btn-avance" class="lien">Agenda et mails</button>
       <button id="btn-deconnexion" class="lien">Se déconnecter</button>
     </footer>
   </div>
@@ -99,6 +100,44 @@
         <button type="button" id="btn-tout-accepter" class="lien">Tout accepter</button>
         <button type="button" id="btn-fermer-revue" class="principal">Plus tard</button>
       </p>
+    </div>
+  </div>
+
+  <div id="dlg-avance" class="voile" hidden>
+    <div class="fenetre avance" role="dialog" aria-modal="true" aria-labelledby="titre-avance">
+      <h2 id="titre-avance">Agenda et mails</h2>
+      <p id="avance-indispo" class="discret petit" hidden>Ces réglages ne sont pas encore disponibles.</p>
+      <form id="form-avance">
+        <h3>Google Agenda, par Claude</h3>
+        <p class="discret petit">Claude passe 3 fois par jour. Il ne touche à l'agenda que si quelque chose a changé.</p>
+        <label class="coche-reglage"><input type="checkbox" name="synchro_claude"> Mettre mes tâches 📅 dans Google Agenda</label>
+        <label class="coche-reglage"><input type="checkbox" name="lecture_claude"> Chaque matin, me proposer les événements des 7 jours à venir</label>
+        <label class="champ-avance"><span>Agenda Google</span>
+          <input name="calendrier" maxlength="200" placeholder="Agenda principal" autocomplete="off"></label>
+
+        <h3>Lien d'abonnement, sans Claude</h3>
+        <label class="coche-reglage"><input type="checkbox" name="flux_ics"> Activer un lien pour n'importe quel agenda (Google, Outlook, iPhone…)</label>
+        <div id="zone-ics" hidden>
+          <div class="ligne-ajout"><input id="lien-ics" readonly aria-label="Lien d'abonnement">
+            <button type="button" id="btn-copier-ics" class="principal">Copier</button></div>
+          <p class="discret petit">Dans Google Agenda (sur ordinateur) : Autres agendas › ＋ › À partir de l'URL, puis colle le lien.
+            Sens unique (tâches → agenda), mis à jour par Google toutes les 8 à 24 h. Garde ce lien pour toi : il montre tes tâches.
+            <button type="button" id="btn-nouveau-ics" class="lien">Nouveau lien</button></p>
+        </div>
+
+        <h3>Quelles tâches vont dans l'agenda</h3>
+        <label class="coche-reglage"><input type="radio" name="toutes_echeances" value="0"> Seulement celles que je coche 📅 (dans la fiche, à côté de l'échéance)</label>
+        <label class="coche-reglage"><input type="radio" name="toutes_echeances" value="1"> Toutes les tâches qui ont une échéance</label>
+
+        <h3>Mails, par Claude</h3>
+        <label class="coche-reglage"><input type="checkbox" name="mails_claude"> Chaque matin, transformer en tâches les nouveaux mails Gmail de ce libellé :</label>
+        <label class="champ-avance"><span>Libellé</span>
+          <input name="mails_libelle" maxlength="100" placeholder="Tâches" autocomplete="off"></label>
+        <p class="discret petit">Chaque mail n'est lu qu'une fois. La tâche garde un lien vers le mail.</p>
+
+        <p class="discret petit">Pour Google Agenda et Gmail, Claude a besoin d'un accès à ton compte Google (une seule connexion, sur claude.ai).</p>
+      </form>
+      <p class="fin"><button type="button" id="btn-fermer-avance" class="principal">Terminé</button></p>
     </div>
   </div>
 

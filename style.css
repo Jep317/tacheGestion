@@ -1059,3 +1059,15 @@ body.panneau3 .historique-haut { padding-right: 110px; }
 .retroliens-fiche ul { gap: 6px; margin-top: 4px; }
 .retroliens-fiche li { display: flex; flex-direction: column; }
 .retroliens-fiche .contexte-lien { font-size: 13px; color: var(--discret); line-height: 1.4; }
+/* Réglages avancés « Agenda et mails » : web seulement (jamais dans le panneau Windows ni en fond d'écran) */
+body.panneau #btn-avance, body.bureau #btn-avance { display: none; }
+.fenetre.avance { max-width: 480px; }
+.fenetre.avance h3 { margin: 18px 0 4px; font-size: 15px; font-family: var(--serif); }
+.fenetre.avance .coche-reglage { align-items: flex-start; margin: 6px 0; line-height: 1.35; }
+.fenetre.avance .coche-reglage input { flex: none; margin-top: 1px; }
+.champ-avance { display: flex; gap: 8px; align-items: center; margin: 6px 0 0 26px; }
+.champ-avance span { flex: none; color: var(--discret); font-size: 13px; }
+.champ-avance input { flex: 1; min-width: 0; padding: 6px 9px; }
+#zone-ics { margin: 6px 0 0 26px; }
+#lien-ics { flex: 1; min-width: 0; font-size: 12px; padding: 6px 8px; }
+.evenements .discret.petit { margin: 0 0 6px; }
