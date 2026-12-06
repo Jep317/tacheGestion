@@ -1,6 +1,6 @@
 // Service worker minimal : rend l'appli installable et l'ouvre même sans réseau.
 // Les fichiers de l'appli sont pris sur le réseau d'abord (pour avoir la dernière version), le cache sert de secours.
-const CACHE = 'taches-v24';
+const CACHE = 'taches-v25';
 const FICHIERS = ['./', './index.html', './style.css', './app.js', './config.js', './commun.js', './logique.js', './notifications.js', './dictee.js', './panneau.js', './glisser.js',
   './categories.js', './courses.js', './sujets.js', './echeances.js', './editeur.js', './polices/source-serif.woff2', './polices/source-serif-italique.woff2', './polices/inter.woff2', './vendor/supabase-js-2.45.4.js', './manifest.webmanifest', './icons/icon-192.png'];
 

@@ -1,6 +1,6 @@
 // Échéance, répétition et rappels d'un élément : le bloc « Planifier » de la fiche, ses réglages,
 // et l'étiquette de date dans la liste. Le calcul des dates est dans logique.js (testé).
-import { sb, toast } from './commun.js?v=1';
+import { sb, toast, journal } from './commun.js?v=2';
 import { echap, aujourdhui, isoJour, dateDe, jourSemaine, ajouterJours, heureCourte, minutesDe, UNITES, texteRecurrence, premiereDate, respecte, quandRappel } from './logique.js?v=4';
 
 const JOURS = ['L', 'M', 'M', 'J', 'V', 'S', 'D']; // 1 = lundi … 7 = dimanche (comme la base)
@@ -91,7 +91,7 @@ export function brancherEcheances({ etat, majItem, recharger, dateCourte, avantR
     avantRappel();
     const { error } = await sb.from('rappels').insert(ligne);
     if (error) { toast('Rappel impossible : ' + error.message); return; }
-    await sb.from('journal').insert({ item_id: item.id, action: 'rappel', apres: ligne, par: 'appli' });
+    await journal(item.id, 'rappel', null, ligne);
     toast('Rappel le ' + dateHeure(ligne.quand) + '.');
     recharger();
   }
@@ -100,7 +100,7 @@ export function brancherEcheances({ etat, majItem, recharger, dateCourte, avantR
     const r = etat.rappels.find((x) => x.id === id);
     const { error } = await sb.from('rappels').delete().eq('id', id);
     if (error) { toast('Suppression impossible : ' + error.message); return; }
-    if (r) await sb.from('journal').insert({ item_id: r.item_id, action: 'rappel_supprime', avant: r, par: 'appli' });
+    if (r) await journal(r.item_id, 'rappel_supprime', r);
     recharger();
   }
 

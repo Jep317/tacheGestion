@@ -4,7 +4,7 @@
 // Tâches : une frise chronologique (en retard, aujourd'hui, cette semaine, ce mois-ci, plus tard, un jour),
 //   une ligne par catégorie. Glisser une tâche change son horizon ou sa catégorie.
 // Pour retirer l'essai : supprimer carte.html, carte.js, carte.css et le bouton « Carte » d'app.js / index.html.
-import { sb, $, lire, ecrire, toast as toastCommun } from './commun.js?v=1';
+import { sb, $, lire, ecrire, toast as toastCommun, journal as journalCommun } from './commun.js?v=2';
 import { echap, aujourdhui, dateDe, ajouterJours, joursJusqua, empiler, planSequence, colonneDeDate, echoInutile, cleProjet } from './logique.js?v=4';
 import { texteSimple, tempsDeLecture, ouvrirEcrivain, brancherImages, brancherLiens, renommerLiens, creerNoteLiee, fermerEcrivain, cleTitre, liensDe } from './editeur.js?v=4';
 
@@ -121,9 +121,8 @@ async function charger() {
   if (ouvert && !$('#apercu').hidden && !trouver(ouvert)) fermerApercu();
 }
 
-async function journal(item_id, action, avant, apres) {
-  await sb.from('journal').insert({ item_id, action, avant, apres, par: 'jeremie' });
-}
+/** Dans la Carte, chaque changement est un choix explicite de Jérémie. */
+function journal(item_id, action, avant, apres) { return journalCommun(item_id, action, avant, apres, 'jeremie'); }
 
 /** Change des champs d'un élément (tout de suite à l'écran, puis dans la base), avec « Annuler ». */
 async function modifier(item, champs, action, message) {
@@ -1564,7 +1563,7 @@ function ouvrirNote(item) {
       Object.assign(item, champs);
       const { error } = await sb.from('items').update(champs).eq('id', item.id);
       if (error) { toast('Enregistrement impossible : ' + error.message); return false; }
-      await sb.from('journal').insert({ item_id: item.id, action: 'modifie', avant: ancien, apres: champs, par: 'appli' });
+      await journalCommun(item.id, 'modifie', ancien, champs);
       // Nouveau titre : les liens [[…]] des autres notes le suivent.
       if (champs.titre && ancien.titre) {
         const n = await renommerLiens(ancien.titre, champs.titre, item.id);
@@ -1597,7 +1596,7 @@ function nouvelleNote(projet, groupe) {
         const { data, error } = await sb.from('items').insert(ligne).select('id').single();
         if (error) { toast('Ajout impossible : ' + error.message); return false; }
         item = { ...ligne, id: data.id };
-        await sb.from('journal').insert({ item_id: item.id, action: 'cree', avant: null, apres: { projet: ligne.projet, groupe: ligne.groupe }, par: 'jeremie' });
+        await journal(item.id, 'cree', null, { projet: ligne.projet, groupe: ligne.groupe });
         return true;
       }
       const champs = { titre, details };
@@ -1629,12 +1628,12 @@ document.addEventListener('click', async (e) => {
   dessiner();
   const { error } = await sb.from('items').update({ etat: 'abandonne' }).eq('id', item.id);
   if (error) { toast('Suppression impossible : ' + error.message); charger(); return; }
-  await sb.from('journal').insert({ item_id: item.id, action: 'supprime', avant: { etat: avant }, apres: { etat: 'abandonne' }, par: 'jeremie' });
+  await journal(item.id, 'supprime', { etat: avant }, { etat: 'abandonne' });
   toast('Note supprimée : ' + (libelle(item) || 'sans titre'), {
     nom: 'Annuler',
     faire: async () => {
       await sb.from('items').update({ etat: avant }).eq('id', item.id);
-      await sb.from('journal').insert({ item_id: item.id, action: 'supprime', avant: { etat: 'abandonne' }, apres: { etat: avant, annule: true }, par: 'jeremie' });
+      await journal(item.id, 'supprime', { etat: 'abandonne' }, { etat: avant, annule: true });
       charger();
     },
   });
