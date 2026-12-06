@@ -238,6 +238,29 @@ test('fenêtre Sujets : renommer un sujet change ses éléments et l\'inscrit au
   await fermer();
 });
 
+test('fiche : échéance « Aujourd\'hui », rappel « Dans 1 h » et répétition hebdomadaire', { skip: !chromium && 'playwright absent' }, async () => {
+  const { page, ecritures, erreurs, fermer } = await ouvrir();
+  const id = '00000000-0000-0000-0000-000000000001'; // sans échéance : rappels « Dans 1 h », « Ce soir »…
+  await page.locator('#vue-liste').getByText('Déclarer les impôts').waitFor();
+  assert.match(await page.locator('#vue-liste .tag.echeance.du-jour').first().innerText(), /Aujourd'hui/);
+  await page.locator('#vue-liste').getByText('Appeler le garage').first().click();
+  await page.locator(`[data-reglages]`).first().click();
+  const avant = Date.now();
+  await page.locator(`[data-rappel-de="${id}"]`).selectOption('dans1h');
+  let rappel;
+  for (let n = 0; n < 50 && !rappel; n++) { rappel = ecritures.find((e) => e.table === 'rappels'); await page.waitForTimeout(100); }
+  assert.equal(rappel.corps.item_id, id);
+  const ecart = new Date(rappel.corps.quand).getTime() - avant;
+  assert.ok(ecart > 3500e3 && ecart < 3700e3, 'environ une heure plus tard');
+  await page.locator(`[data-repeter-de="${id}"]`).selectOption('semaine');
+  let rep;
+  for (let n = 0; n < 50 && !rep; n++) { rep = ecritures.find((e) => e.table === 'items' && e.methode === 'PATCH' && e.corps.recurrence); await page.waitForTimeout(100); }
+  assert.equal(rep.corps.recurrence.freq, 'semaine');
+  assert.equal(rep.corps.recurrence.jours.length, 1);
+  assert.deepEqual(erreurs, []);
+  await fermer();
+});
+
 test('dans le panneau Windows : boutons masquer, verrouiller, réduire', { skip: !chromium && 'playwright absent' }, async () => {
   const { page, erreurs, fermer } = await ouvrir({ userAgent: 'Mozilla/5.0 TachesPanneau/3' });
   await page.locator('#vue-liste').getByText('Appeler le garage').waitFor();

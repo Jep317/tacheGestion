@@ -219,6 +219,26 @@ export function rappelsAProgrammer(items, rappels, vus, maintenant) {
 
 // ---------- dictée ----------
 /** Met bout à bout deux morceaux dictés : point entre les phrases, majuscule au début de chacune. */
+/** Quand sonne un rappel choisi dans la fiche. `choix` : 'heure' | '1h' | 'veille' | 'matin' (relatifs à
+ *  l'échéance, gardés en minutes depuis minuit du jour d'échéance pour que la base suive si elle bouge)
+ *  ou 'dans1h' | 'soir' | 'demain' | 'libre' (absolus, depuis `maintenant`). Renvoie { quand, relatif_min? }
+ *  ou null (heure libre vide). */
+export function quandRappel(choix, item, maintenant = new Date(), libre = '') {
+  const h = minutesDe(item.echeance_heure);
+  const relatifs = { heure: h, '1h': h - 60, veille: -360, matin: 480 };
+  if (choix in relatifs) {
+    const d = dateDe(item.echeance);
+    d.setHours(0, 0, 0, 0);
+    return { relatif_min: relatifs[choix], quand: new Date(d.getTime() + relatifs[choix] * 60e3).toISOString() };
+  }
+  const d = new Date(maintenant);
+  if (choix === 'dans1h') d.setTime(d.getTime() + 3600e3);
+  else if (choix === 'soir') d.setHours(18, 0, 0, 0);
+  else if (choix === 'demain') { d.setDate(d.getDate() + 1); d.setHours(8, 0, 0, 0); }
+  else if (choix === 'libre') { if (!libre) return null; d.setTime(new Date(libre).getTime()); }
+  return { quand: d.toISOString() };
+}
+
 /** Clé d'un sujet ou d'un groupe : sans espaces autour, sans majuscules (« Impro » = « impro  »). */
 export function cleProjet(nom) { return (nom || '').trim().toLowerCase(); }
 

@@ -1,7 +1,7 @@
 // Catégories choisies par Jérémie (table categories) : couleurs et fenêtre de gestion
 // (ajouter, renommer, monter, supprimer). L'état est partagé avec app.js.
 import { sb, $, toast, journal } from './commun.js?v=1';
-import { echap } from './logique.js?v=3';
+import { echap } from './logique.js?v=4';
 
 const COULEURS = 8; // teintes définies dans style.css (--c0 … --c7)
 

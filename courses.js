@@ -2,7 +2,7 @@
 // (la tâche spéciale « 🛒 Courses », dont les articles sont les lignes de sa checklist).
 // L'état est partagé avec app.js ; les actions de app.js arrivent par brancherCourses({...}).
 import { sb, $, toast } from './commun.js?v=1';
-import { echap } from './logique.js?v=3';
+import { echap } from './logique.js?v=4';
 
 /** Découpe un texte collé ou dicté en lignes : une par retour à la ligne, point-virgule ou virgule. */
 export function decouperLignes(texte) {
