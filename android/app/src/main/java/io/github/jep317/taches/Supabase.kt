@@ -172,96 +172,67 @@ object Supabase {
     }
 
     // ---------- données ----------
+    /**
+     * La liste du widget en un seul appel : la fonction liste_affichage() de la base, la même que l'appli web
+     * (éléments ouverts + compteurs sous-tâches / checklist / séquences, catégories, liste de courses).
+     */
     fun lireListe(ctx: Context): List<Item> {
         val j = jeton(ctx)
-        val chemin = "/rest/v1/items?select=id,texte_brut,titre,details,type,categorie:categories(nom),horizon,etat,theme,projet,groupe,echeance,echeance_heure,recurrence,parent_id,priorite_jour,priorite_rang,sequence_id,sequence_rang,sequence_jour" +
-            "&etat=in.(a_trier,a_faire,en_cours)&special=is.null&order=ordre.asc.nullslast,cree_le.asc"
-        val liste = JSONArray(requete("GET", chemin, null, j))
-        // Sous-tâches (faites comprises) et checklists, pour afficher « 2/5 » et « ☑ 2/4 ».
-        val liens = JSONArray(requete("GET", "/rest/v1/items?select=id,parent_id,etat,type,titre,texte_brut&parent_id=not.is.null", null, j))
-        val lignes = JSONArray(requete("GET", "/rest/v1/checklist?select=item_id,coche", null, j))
-        val faites = HashMap<String, Int>(); val total = HashMap<String, Int>()
-        for (n in 0 until liens.length()) {
-            val o = liens.getJSONObject(n)
-            if (o.optString("type") !in setOf("tache", "course") || o.optString("etat") == "abandonne") continue
-            val p = o.getString("parent_id")
-            total[p] = (total[p] ?: 0) + 1
-            if (o.optString("etat") == "fait") faites[p] = (faites[p] ?: 0) + 1
-        }
-        val cochees = HashMap<String, Int>(); val lignesTotal = HashMap<String, Int>()
-        for (n in 0 until lignes.length()) {
-            val o = lignes.getJSONObject(n)
-            val id = o.getString("item_id")
-            lignesTotal[id] = (lignesTotal[id] ?: 0) + 1
-            if (o.optBoolean("coche")) cochees[id] = (cochees[id] ?: 0) + 1
-        }
-        // Titre des parents : dans la liste, ou parmi les éléments déjà faits (requête courte si besoin).
-        val titres = HashMap<String, String>()
-        fun titreDe(o: JSONObject) = o.optString("titre").takeIf { !o.isNull("titre") && it.isNotBlank() } ?: o.optString("texte_brut")
-        for (n in 0 until liste.length()) liste.getJSONObject(n).let { titres[it.getString("id")] = titreDe(it) }
-        val manquants = (0 until liste.length()).mapNotNull { liste.getJSONObject(it).let { o -> if (o.isNull("parent_id")) null else o.getString("parent_id") } }
-            .filter { it !in titres }.distinct()
-        if (manquants.isNotEmpty()) {
-            val p = JSONArray(requete("GET", "/rest/v1/items?select=id,titre,texte_brut&id=in.(${manquants.joinToString(",")})", null, j))
-            for (n in 0 until p.length()) p.getJSONObject(n).let { titres[it.getString("id")] = titreDe(it) }
-        }
-        for (n in 0 until liste.length()) {
-            val o = liste.getJSONObject(n)
-            val id = o.getString("id")
-            if (!o.isNull("parent_id")) titres[o.getString("parent_id")]?.let { o.put("_parent", it) }
-            o.put("_sous_faites", faites[id] ?: 0).put("_sous_total", total[id] ?: 0)
-            o.put("_check_cochees", cochees[id] ?: 0).put("_check_total", lignesTotal[id] ?: 0)
-        }
-        // Séquences : nom, couleur et progression, recopiés sur leurs tâches (facultatif si la table manque).
-        try {
-            val seqs = JSONArray(requete("GET", "/rest/v1/sequences?select=id,nom,couleur&archivee=eq.false&order=ordre.asc,cree_le.asc", null, j))
-            val faitesSeq = JSONArray(requete("GET", "/rest/v1/items?select=sequence_id,fait_le&sequence_id=not.is.null&etat=eq.fait", null, j))
-            val jour = java.time.LocalDate.now(java.time.ZoneId.of("Europe/Paris"))
-            val nbFaites = HashMap<String, Int>(); val nbAuj = HashMap<String, Int>(); val nbOuv = HashMap<String, Int>()
-            for (n in 0 until faitesSeq.length()) {
-                val o = faitesSeq.getJSONObject(n)
-                val sid = o.getString("sequence_id")
-                nbFaites[sid] = (nbFaites[sid] ?: 0) + 1
-                val le = o.optString("fait_le")
-                val dateFait = try { java.time.OffsetDateTime.parse(le).atZoneSameInstant(java.time.ZoneId.of("Europe/Paris")).toLocalDate() } catch (_: Exception) { null }
-                if (dateFait == jour) nbAuj[sid] = (nbAuj[sid] ?: 0) + 1
-            }
-            for (n in 0 until liste.length()) liste.getJSONObject(n).let { o -> if (!o.isNull("sequence_id")) o.getString("sequence_id").let { nbOuv[it] = (nbOuv[it] ?: 0) + 1 } }
-            val infos = HashMap<String, JSONObject>()
-            for (n in 0 until seqs.length()) seqs.getJSONObject(n).let { infos[it.getString("id")] = it.put("_ordre", n) }
-            for (n in 0 until liste.length()) {
-                val o = liste.getJSONObject(n)
-                if (o.isNull("sequence_id")) continue
-                val sid = o.getString("sequence_id")
-                val info = infos[sid] ?: continue
-                o.put("_seq_nom", info.optString("nom")).put("_seq_couleur", info.optString("couleur")).put("_seq_ordre", info.optInt("_ordre"))
-                    .put("_seq_faites", nbFaites[sid] ?: 0).put("_seq_total", (nbFaites[sid] ?: 0) + (nbOuv[sid] ?: 0)).put("_seq_auj", nbAuj[sid] ?: 0)
-            }
-            // Séquence finie pour aujourd'hui : une ligne témoin, pour afficher « Tout est fait ».
-            for ((sid, info) in infos) {
-                if ((nbAuj[sid] ?: 0) == 0) continue
-                val resteDuJour = (0 until liste.length()).any { liste.getJSONObject(it).let { o -> o.optString("sequence_id") == sid && !o.isNull("sequence_jour") } }
-                if (!resteDuJour) liste.put(JSONObject().put("id", "seq:$sid").put("texte_brut", "").put("type", "sequence_fini").put("etat", "fait")
-                    .put("sequence_id", sid).put("_seq_nom", info.optString("nom")).put("_seq_couleur", info.optString("couleur")).put("_seq_ordre", info.optInt("_ordre"))
-                    .put("_seq_faites", nbFaites[sid] ?: 0).put("_seq_total", (nbFaites[sid] ?: 0) + (nbOuv[sid] ?: 0)).put("_seq_auj", nbAuj[sid] ?: 0))
-            }
-        } catch (_: Exception) {}
+        val c = convertir(requete("POST", "/rest/v1/rpc/liste_affichage", "{}", j))
         // Liste de courses : nombre d'articles restant à acheter, pour la ligne « 🛒 Courses » du widget.
-        try {
-            val c = JSONArray(requete("GET", "/rest/v1/items?select=id&special=eq.courses", null, j))
-            if (c.length() > 0) {
-                val idCourses = c.getJSONObject(0).getString("id")
-                Cache.ecrireCourses(ctx, (lignesTotal[idCourses] ?: 0) - (cochees[idCourses] ?: 0))
-            }
-        } catch (_: Exception) {}
+        c.coursesRestants?.let { Cache.ecrireCourses(ctx, it) }
         // Catégories dans l'ordre choisi par Jérémie (même ordre et mêmes couleurs que l'appli PC).
-        try {
-            val c = JSONArray(requete("GET", "/rest/v1/categories?select=nom&order=ordre.asc,nom.asc", null, j))
-            Cache.ecrireCategories(ctx, (0 until c.length()).map { c.getJSONObject(it).optString("nom") }.filter { it.isNotBlank() })
-        } catch (_: Exception) {}
-        val texte = liste.toString()
+        Cache.ecrireCategories(ctx, c.categories)
+        val texte = c.liste.toString()
         Cache.ecrire(ctx, texte)
         return analyser(texte)
+    }
+
+    class ListeConvertie(val liste: JSONArray, val coursesRestants: Int?, val categories: List<String>)
+
+    /**
+     * Réponse de liste_affichage() -> liste gardée en cache (format lu par [analyser]) : compteurs « _sous_… »,
+     * « _check_… », titre du parent, infos de séquence, et une ligne témoin « Tout est fait » par séquence finie aujourd'hui.
+     */
+    fun convertir(texte: String): ListeConvertie {
+        val d = JSONObject(texte)
+        val items = d.optJSONArray("items") ?: JSONArray()
+        val seqs = d.optJSONArray("sequences") ?: JSONArray()
+        val infos = HashMap<String, JSONObject>()
+        for (n in 0 until seqs.length()) seqs.getJSONObject(n).let { infos[it.getString("id")] = it.put("_ordre", n) }
+        val ouvertes = HashMap<String, Int>()
+        val resteDuJour = HashSet<String>()
+        for (n in 0 until items.length()) {
+            val o = items.getJSONObject(n)
+            if (o.isNull("sequence_id")) continue
+            val sid = o.getString("sequence_id")
+            ouvertes[sid] = (ouvertes[sid] ?: 0) + 1
+            if (!o.isNull("sequence_jour")) resteDuJour += sid
+        }
+        fun seq(o: JSONObject, info: JSONObject, sid: String) = o
+            .put("_seq_nom", info.optString("nom")).put("_seq_couleur", info.optString("couleur")).put("_seq_ordre", info.optInt("_ordre"))
+            .put("_seq_faites", info.optInt("faites")).put("_seq_total", info.optInt("faites") + (ouvertes[sid] ?: 0))
+            .put("_seq_auj", info.optInt("faites_auj"))
+        val liste = JSONArray()
+        for (n in 0 until items.length()) {
+            val o = items.getJSONObject(n)
+            if (o.has("categorie_nom") && !o.isNull("categorie_nom")) o.put("categorie", JSONObject().put("nom", o.getString("categorie_nom")))
+            if (!o.isNull("parent_id") && o.has("parent_titre") && !o.isNull("parent_titre")) o.put("_parent", o.getString("parent_titre"))
+            o.put("_sous_faites", o.optInt("sous_faites")).put("_sous_total", o.optInt("sous_total"))
+            o.put("_check_cochees", o.optInt("check_cochees")).put("_check_total", o.optInt("check_total"))
+            if (!o.isNull("sequence_id")) infos[o.getString("sequence_id")]?.let { seq(o, it, o.getString("sequence_id")) }
+            liste.put(o)
+        }
+        // Séquence finie pour aujourd'hui : une ligne témoin, pour afficher « Tout est fait ».
+        for ((sid, info) in infos) {
+            if (info.optInt("faites_auj") == 0 || sid in resteDuJour) continue
+            liste.put(seq(JSONObject().put("id", "seq:$sid").put("texte_brut", "").put("type", "sequence_fini").put("etat", "fait")
+                .put("sequence_id", sid), info, sid))
+        }
+        val courses = d.optJSONObject("courses")?.let { if (it.has("restants")) it.optInt("restants") else null }
+        val cats = d.optJSONArray("categories") ?: JSONArray()
+        val noms = (0 until cats.length()).map { cats.getJSONObject(it).optString("nom") }.filter { it.isNotBlank() }
+        return ListeConvertie(liste, courses, noms)
     }
 
     fun analyser(texte: String): List<Item> {
@@ -533,43 +504,12 @@ object Supabase {
      * au journal (« deplace », par jeremie) pour que le tri de Claude le respecte.
      */
     fun deplacer(ctx: Context, id: String, horizon: String, mode: String): Place {
-        val j = jeton(ctx)
-        val moi = JSONArray(requete("GET", "/rest/v1/items?select=horizon,ordre,etat&id=eq.${URLEncoder.encode(id, "UTF-8")}", null, j))
-        if (moi.length() == 0) throw ErreurApi(404, "Élément introuvable")
-        val o = moi.getJSONObject(0)
-        val ancienH: String? = if (o.isNull("horizon")) null else o.getString("horizon")
-        val ancienOrdre: Any = if (o.isNull("ordre")) JSONObject.NULL else o.getInt("ordre")
-        val aTrier = o.optString("etat") == "a_trier"
-
-        val liste = voisins(j, horizon).toMutableList()
-        val avant = liste.indexOfFirst { it.first == id }
-        val sansMoi = liste.filter { it.first != id }.toMutableList()
-        var pos = when (mode) {
-            "tete" -> 0
-            "monter" -> if (avant < 0) sansMoi.size else (avant - 1).coerceAtLeast(0)
-            "descendre" -> if (avant < 0) sansMoi.size else (avant + 1).coerceAtMost(sansMoi.size)
-            else -> sansMoi.size // « fin » : dernier de l'horizon choisi
-        }
-        if (pos > sansMoi.size) pos = sansMoi.size
-        sansMoi.add(pos, id to null)
-
-        sansMoi.forEachIndexed { k, (autre, ordre) ->
-            val champs = JSONObject()
-            if (autre == id) {
-                champs.put("ordre", k + 1)
-                if (ancienH != horizon) champs.put("horizon", horizon)
-                if (aTrier) champs.put("etat", "a_faire")
-            } else if (ordre != k + 1) {
-                champs.put("ordre", k + 1)
-            }
-            if (champs.length() > 0) {
-                requete("PATCH", "/rest/v1/items?id=eq.${URLEncoder.encode(autre, "UTF-8")}", champs.toString(), j, "return=minimal")
-            }
-        }
-        val avantJ = JSONObject().put("horizon", ancienH ?: JSONObject.NULL).put("ordre", ancienOrdre)
-        if (aTrier) avantJ.put("etat", "a_trier")
-        journal(j, id, "deplace", avantJ, JSONObject().put("horizon", horizon).put("ordre", pos + 1), par = "jeremie")
-        return Place(horizon, pos + 1, sansMoi.size)
+        // Une seule écriture : deplacer_item() renumérote l'horizon et note « deplace » (par jeremie) au journal,
+        // exactement comme le glisser-déposer de l'appli web.
+        val corps = JSONObject().put("p_id", id).put("p_horizon", horizon)
+            .put("p_mode", if (mode in setOf("tete", "monter", "descendre")) mode else "fin")
+        val r = JSONObject(requete("POST", "/rest/v1/rpc/deplacer_item", corps.toString(), jeton(ctx)))
+        return Place(r.getString("horizon"), r.getInt("rang"), r.getInt("total"))
     }
 
     private fun journal(jeton: String, id: String, action: String, avant: JSONObject?, apres: JSONObject, par: String = "appli") {

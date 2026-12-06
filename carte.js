@@ -34,7 +34,6 @@ const etat = {
   mode: new URLSearchParams(location.search).get('mode') || lire('carte.mode') || 'notes',
   items: [],
   categories: [],
-  liens: [],
   liensNotes: [], // liens dessinés à la main entre notes (table liens)
   typesLiens: [], // leurs types (table types_liens), « Mentionne » compris pour les [[…]]
   selection: null, // note choisie (clic) : ses ronds de connexion apparaissent
@@ -107,32 +106,25 @@ function chargerBientot() { clearTimeout(minuteurCharger); minuteurCharger = set
 async function charger() {
   // Pas de redessin pendant qu'on glisse ou qu'on écrit : on recharge juste après.
   if (glisse || ecrivainOuvert || popOuvert()) { chargerBientot(); return; }
-  const [items, cats, liens, lignes, liensNotes, typesLiens, seqs, seqFaites] = await Promise.all([
-    sb.from('items')
-      .select('id, texte_brut, titre, details, type, categorie_id, horizon, etat, projet, groupe, ordre, echeance, echeance_heure, cree_le, parent_id, priorite_jour, priorite_rang, priorite_raison, special, sequence_id, sequence_rang, sequence_jour')
-      .in('etat', ['a_trier', 'a_faire', 'en_cours'])
-      .order('ordre', { ascending: true, nullsFirst: false })
-      .order('cree_le', { ascending: true }),
-    sb.from('categories').select('id, nom, ordre').order('ordre').order('nom'),
-    sb.from('items').select('id, parent_id, etat, type').not('parent_id', 'is', null),
-    sb.from('checklist').select('id, item_id, texte, coche, ordre, cree_le').order('ordre').order('cree_le'),
+  // Même source que l'appli et le widget Android : liste_affichage() (éléments ouverts + compteurs, catégories,
+  // checklist, séquences). En plus ici : les liens dessinés et les tâches faites des séquences (pour leur réglage).
+  const [liste, liensNotes, typesLiens, seqFaites] = await Promise.all([
+    sb.rpc('liste_affichage'),
     sb.from('liens').select('id, de, vers, cote_de, cote_vers, type_id, libelle, cree_le').order('cree_le'),
     sb.from('types_liens').select('id, code, nom, libelle, trait, fleche, couleur, epaisseur, predefini, ordre').order('ordre').order('cree_le'),
-    sb.from('sequences').select('*').eq('archivee', false).order('ordre').order('cree_le'),
     sb.from('items').select('id, titre, texte_brut, sequence_id, sequence_rang, sequence_jour, fait_le').not('sequence_id', 'is', null).eq('etat', 'fait').order('fait_le'),
   ]);
-  const err = items.error || cats.error || liens.error || lignes.error;
-  if (err) { toast('Impossible de charger : ' + err.message); return; }
-  etat.items = items.data.filter((i) => !i.special);
-  etat.categories = cats.data;
-  etat.liens = liens.data;
+  if (liste.error) { toast('Impossible de charger : ' + liste.error.message); return; }
+  const d = liste.data;
+  etat.items = d.items;
+  etat.categories = d.categories;
   // Liens dessinés : une erreur ici n'empêche pas d'afficher la carte.
   etat.liensNotes = liensNotes.data || [];
   etat.typesLiens = typesLiens.data || [];
-  etat.sequences = seqs.data || [];
+  etat.sequences = d.sequences;
   etat.sequencesFaites = seqFaites.data || [];
   etat.checklist = new Map();
-  for (const l of lignes.data) {
+  for (const l of d.checklist) {
     if (!etat.checklist.has(l.item_id)) etat.checklist.set(l.item_id, []);
     etat.checklist.get(l.item_id).push(l);
   }
@@ -1696,8 +1688,8 @@ function colonneDe(i) {
 
 function sousTachesDe(id) { return etat.items.filter((i) => i.parent_id === id && TYPES_TACHE.includes(i.type)); }
 function progression(id) {
-  const enfants = etat.liens.filter((l) => l.parent_id === id && TYPES_TACHE.includes(l.type) && l.etat !== 'abandonne');
-  return { faits: enfants.filter((l) => l.etat === 'fait').length, total: enfants.length };
+  const i = trouver(id); // compteurs calculés par la base (liste_affichage)
+  return { faits: i?.sous_faites || 0, total: i?.sous_total || 0 };
 }
 
 function htmlTache(t, col) {
