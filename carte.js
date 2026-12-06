@@ -5,7 +5,7 @@
 //   une ligne par catégorie. Glisser une tâche change son horizon ou sa catégorie.
 // Pour retirer l'essai : supprimer carte.html, carte.js, carte.css et le bouton « Carte » d'app.js / index.html.
 import { sb, $, lire, ecrire, toast as toastCommun } from './commun.js?v=1';
-import { echap, aujourdhui, dateDe, ajouterJours, joursJusqua, empiler, planSequence, colonneDeDate, echoInutile, cleProjet } from './logique.js?v=3';
+import { echap, aujourdhui, dateDe, ajouterJours, joursJusqua, empiler, planSequence, colonneDeDate, echoInutile, cleProjet } from './logique.js?v=4';
 import { texteSimple, tempsDeLecture, ouvrirEcrivain, brancherImages, brancherLiens, renommerLiens, creerNoteLiee, fermerEcrivain, cleTitre, liensDe } from './editeur.js?v=4';
 
 brancherImages(sb);

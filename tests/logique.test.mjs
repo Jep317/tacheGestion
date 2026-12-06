@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   echap, aujourdhui, isoJour, dateDe, jourSemaine, ajouterJours, joursJusqua, heureCourte, minutesDe,
-  horizonSelonEcheance, texteRecurrence, premiereDate, respecte, calculerDeplacement, empiler, planSequence, colonneDeDate, cleProjet,
+  horizonSelonEcheance, texteRecurrence, premiereDate, respecte, calculerDeplacement, empiler, planSequence, colonneDeDate, cleProjet, quandRappel,
 } from '../logique.js';
 
 test('echap neutralise le HTML', () => {
@@ -202,4 +202,20 @@ test('joindre : morceaux de dictée mis bout à bout', async () => {
 test('cleProjet : même sujet malgré la casse et les espaces', () => {
   assert.equal(cleProjet('  Impro '), 'impro');
   assert.equal(cleProjet(null), '');
+});
+
+test('quandRappel : relatif à l\'échéance (heure de Paris) ou absolu depuis maintenant', () => {
+  const item = { echeance: '2026-12-10', echeance_heure: '14:30' };
+  assert.deepEqual(quandRappel('heure', item), { relatif_min: 870, quand: new Date('2026-12-10T14:30:00+01:00').toISOString() });
+  assert.equal(quandRappel('1h', item).relatif_min, 810);
+  assert.equal(quandRappel('veille', item).quand, new Date('2026-12-09T18:00:00+01:00').toISOString());
+  assert.equal(quandRappel('matin', { echeance: '2026-12-10' }).relatif_min, 480);
+  assert.equal(quandRappel('heure', { echeance: '2026-12-10' }).relatif_min, 540); // sans heure : 9 h
+  const maintenant = new Date('2026-12-06T10:15:00+01:00');
+  assert.equal(quandRappel('dans1h', {}, maintenant).quand, new Date('2026-12-06T11:15:00+01:00').toISOString());
+  assert.equal(quandRappel('soir', {}, maintenant).quand, new Date('2026-12-06T18:00:00+01:00').toISOString());
+  assert.equal(quandRappel('demain', {}, maintenant).quand, new Date('2026-12-07T08:00:00+01:00').toISOString());
+  assert.equal(quandRappel('libre', {}, maintenant, ''), null);
+  assert.equal(quandRappel('libre', {}, maintenant, '2026-12-08T07:45').quand, new Date('2026-12-08T07:45:00+01:00').toISOString());
+  assert.equal(quandRappel('dans1h', {}, maintenant).relatif_min, undefined);
 });
