@@ -5,7 +5,7 @@
 //   une ligne par catégorie. Glisser une tâche change son horizon ou sa catégorie.
 // Pour retirer l'essai : supprimer carte.html, carte.js, carte.css et le bouton « Carte » d'app.js / index.html.
 import { sb, $, lire, ecrire, toast as toastCommun } from './commun.js?v=1';
-import { echap, aujourdhui, dateDe, ajouterJours, joursJusqua, empiler, planSequence, colonneDeDate, echoInutile } from './logique.js?v=2';
+import { echap, aujourdhui, dateDe, ajouterJours, joursJusqua, empiler, planSequence, colonneDeDate, echoInutile, cleProjet } from './logique.js?v=3';
 import { texteSimple, tempsDeLecture, ouvrirEcrivain, brancherImages, brancherLiens, renommerLiens, creerNoteLiee, fermerEcrivain, cleTitre, liensDe } from './editeur.js?v=4';
 
 brancherImages(sb);
@@ -51,7 +51,7 @@ let glisse = null;
 let zoomFrise = Math.min(1.6, Math.max(0.35, Number(lire('carte.zoomFrise')) || 1));
 function dateCourte(iso) { return dateDe(iso).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' }); }
 function dateJour(iso) { return dateDe(iso).toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short' }); }
-function cle(nom) { return (nom || '').trim().toLowerCase(); }
+const cle = cleProjet; // clé d'un sujet ou d'un groupe (logique.js)
 function libelle(i) { return i ? (i.titre || i.texte_brut || '') : ''; }
 function texteDe(i) {
   if (i.details) return i.details;
