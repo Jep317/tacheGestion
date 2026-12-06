@@ -47,8 +47,8 @@ const ITEMS = [
 ];
 
 /** Ouvre l'appli avec une session simulée ; renvoie la page et la liste des écritures envoyées à « Supabase ». */
-async function ouvrir({ connecte = true } = {}) {
-  const contexte = await navigateur.newContext({ locale: 'fr-FR', timezoneId: 'Europe/Paris', serviceWorkers: 'block' });
+async function ouvrir({ connecte = true, userAgent } = {}) {
+  const contexte = await navigateur.newContext({ locale: 'fr-FR', timezoneId: 'Europe/Paris', serviceWorkers: 'block', ...(userAgent ? { userAgent } : {}) });
   const ecritures = [];
   const erreurs = [];
   if (connecte) {
@@ -173,5 +173,24 @@ test('glisser une tâche au-dessus d\'une autre appelle deplacer_item (même fon
   assert.deepEqual(appel.corps, { p_id: '00000000-0000-0000-0000-000000000002', p_horizon: 'maintenant', p_position: 0 });
   assert.equal(ecritures.filter((e) => e.table === 'items').length, 0, 'plus de mise à jour tâche par tâche');
   assert.deepEqual(erreurs, []);
+  await fermer();
+});
+
+test('dans le panneau Windows : boutons masquer, verrouiller, réduire', { skip: !chromium && 'playwright absent' }, async () => {
+  const { page, erreurs, fermer } = await ouvrir({ userAgent: 'Mozilla/5.0 TachesPanneau/3' });
+  await page.locator('#vue-liste').getByText('Appeler le garage').waitFor();
+  assert.equal(await page.locator('.btn-masquer').textContent(), '✕');
+  assert.equal(await page.locator('.btn-verrou').count(), 1);
+  assert.equal(await page.locator('.btn-reduire').count(), 1);
+  assert.equal(await page.locator('.barre-reduite').count(), 1);
+  assert.ok(await page.evaluate(() => document.body.classList.contains('panneau3')));
+  assert.deepEqual(erreurs, []);
+  await fermer();
+});
+
+test('dans un navigateur ordinaire : pas de boutons du panneau', { skip: !chromium && 'playwright absent' }, async () => {
+  const { page, fermer } = await ouvrir();
+  await page.locator('#vue-liste').getByText('Appeler le garage').waitFor();
+  assert.equal(await page.locator('.btn-masquer').count(), 0);
   await fermer();
 });

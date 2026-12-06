@@ -4,14 +4,11 @@
 // Tâches : une frise chronologique (en retard, aujourd'hui, cette semaine, ce mois-ci, plus tard, un jour),
 //   une ligne par catégorie. Glisser une tâche change son horizon ou sa catégorie.
 // Pour retirer l'essai : supprimer carte.html, carte.js, carte.css et le bouton « Carte » d'app.js / index.html.
-import { createClient } from './vendor/supabase-js-2.45.4.js';
-import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
-import { echap, aujourdhui, dateDe, ajouterJours, joursJusqua, empiler, planSequence, colonneDeDate } from './logique.js?v=1';
+import { sb, $, lire, ecrire, toast as toastCommun } from './commun.js?v=1';
+import { echap, aujourdhui, dateDe, ajouterJours, joursJusqua, empiler, planSequence, colonneDeDate, echoInutile } from './logique.js?v=2';
 import { texteSimple, tempsDeLecture, ouvrirEcrivain, brancherImages, brancherLiens, renommerLiens, creerNoteLiee, fermerEcrivain, cleTitre, liensDe } from './editeur.js?v=4';
 
-const sb = createClient(SUPABASE_URL, SUPABASE_KEY);
 brancherImages(sb);
-const $ = (s) => document.querySelector(s);
 // Liens entre notes [[Titre]] : dans l'éditeur, un clic ouvre la note liée (ou la crée).
 brancherLiens({
   notes: () => etat.items.filter((i) => TYPES_NOTES.includes(i.type)),
@@ -50,8 +47,6 @@ let ecrivainOuvert = null; // l'éditeur ouvert (pour enregistrer avant de ferme
 let glisse = null;
 
 // ---------- utilitaires ----------
-function lire(cle) { try { return localStorage.getItem('taches.' + cle); } catch { return null; } }
-function ecrire(cle, v) { try { localStorage.setItem('taches.' + cle, v); } catch { /* navigation privée */ } }
 // Zoom de la frise des tâches (mémorisé).
 let zoomFrise = Math.min(1.6, Math.max(0.35, Number(lire('carte.zoomFrise')) || 1));
 function dateCourte(iso) { return dateDe(iso).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' }); }
@@ -66,20 +61,8 @@ function trouver(id) { return etat.items.find((i) => i.id === id); }
 function categorie(id) { return etat.categories.find((c) => c.id === id); }
 function couleurCat(id) { return Math.max(0, etat.categories.findIndex((c) => c.id === id)) % COULEURS; }
 
-let minuteurToast;
-function toast(texte, action) {
-  const el = $('#toast');
-  el.innerHTML = `<span>${echap(texte)}</span>`;
-  if (action) {
-    const b = document.createElement('button');
-    b.textContent = action.nom;
-    b.onclick = () => { el.hidden = true; action.faire(); };
-    el.append(b);
-  }
-  el.hidden = false;
-  clearTimeout(minuteurToast);
-  minuteurToast = setTimeout(() => (el.hidden = true), action ? 7000 : 3500);
-}
+// La Carte laisse ses messages un peu plus longtemps (on y travaille en grand, l'œil ailleurs).
+function toast(texte, action) { toastCommun(texte, action, { duree: action ? 7000 : 3500 }); }
 
 // ---------- données ----------
 async function demarrer() {
@@ -88,7 +71,11 @@ async function demarrer() {
   choisirMode(etat.mode, { sansDessin: true });
   await charger();
   sb.channel('carte')
-    .on('postgres_changes', { event: '*', schema: 'public', table: 'items' }, chargerBientot)
+    // L'écho de ce que la Carte vient elle-même d'écrire (déjà à l'écran) ne relance pas de chargement.
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'items' }, (e) => {
+      if (e.eventType === 'DELETE' ? !trouver(e.old?.id) : echoInutile(trouver(e.new?.id), e.new)) return;
+      chargerBientot();
+    })
     .on('postgres_changes', { event: '*', schema: 'public', table: 'categories' }, chargerBientot)
     .on('postgres_changes', { event: '*', schema: 'public', table: 'checklist' }, chargerBientot)
     .on('postgres_changes', { event: '*', schema: 'public', table: 'liens' }, chargerBientot)

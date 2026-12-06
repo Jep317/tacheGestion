@@ -159,3 +159,42 @@ test('colonneDeDate', () => {
   assert.equal(colonneDeDate('2027-01-05', auj), 'mois');
   assert.equal(colonneDeDate('2027-01-06', auj), 'plus_tard');
 });
+
+test('memeContenu : écho de ses propres écritures en temps réel', async () => {
+  const { memeContenu } = await import('../logique.js');
+  const local = { id: 'a', titre: 'T', ordre: 2, horizon: 'maintenant', sous_total: 3, modifie_le: '2026-12-01' };
+  assert.equal(memeContenu(local, { id: 'a', titre: 'T', ordre: 2, horizon: 'maintenant', modifie_le: '2026-12-06', agenda_empreinte: 'x' }), true);
+  assert.equal(memeContenu(local, { id: 'a', titre: 'T', ordre: 3, horizon: 'maintenant' }), false);
+  assert.equal(memeContenu(local, { id: 'a', titre: null }), false);
+  assert.equal(memeContenu({ id: 'a', echeance: null }, { id: 'a', echeance: null }), true);
+  assert.equal(memeContenu({ id: 'a', recurrence: { freq: 'jour' } }, { id: 'a', recurrence: { freq: 'jour' } }), true);
+  assert.equal(memeContenu(null, { id: 'a' }), false);
+});
+
+test('echoInutile : une tâche faite n\'est jamais un écho à ignorer', async () => {
+  const { echoInutile } = await import('../logique.js');
+  const local = { id: 'a', etat: 'fait', titre: 'T' };
+  assert.equal(echoInutile(local, { id: 'a', etat: 'fait', titre: 'T' }), false);
+  assert.equal(echoInutile({ id: 'a', etat: 'a_faire' }, { id: 'a', etat: 'a_faire' }), true);
+});
+
+test('rappelsAProgrammer : prochaines 24 h, éléments ouverts, jamais deux fois', async () => {
+  const { rappelsAProgrammer } = await import('../logique.js');
+  const t0 = Date.parse('2026-12-06T08:00:00Z');
+  const items = [{ id: 'a' }];
+  const r = (id, item_id, h) => ({ id, item_id, quand: new Date(t0 + h * 3600e3).toISOString() });
+  const res = rappelsAProgrammer(items, [r(1, 'a', 2), r(2, 'b', 2), r(3, null, 1), r(4, 'a', 30), r(5, 'a', -2), r(6, 'a', -0.5), r(7, 'a', 3)],
+    { ['7|' + new Date(t0 + 3 * 3600e3).toISOString()]: 1 }, t0);
+  assert.deepEqual(res.map((x) => x.r.id), [1, 3, 6]);
+  assert.equal(res[0].delai, 2 * 3600e3);
+  assert.equal(res[2].delai, 0); // passé depuis 30 min : tout de suite
+  assert.equal(res[1].item, null);
+});
+
+test('joindre : morceaux de dictée mis bout à bout', async () => {
+  const { joindre } = await import('../logique.js');
+  assert.equal(joindre('', 'acheter du pain'), 'Acheter du pain');
+  assert.equal(joindre('Acheter du pain', 'appeler maman'), 'Acheter du pain. Appeler maman');
+  assert.equal(joindre('Fini ?', 'oui'), 'Fini ? Oui');
+  assert.equal(joindre('Texte  ', '   '), 'Texte');
+});

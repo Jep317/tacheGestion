@@ -180,3 +180,48 @@ export function colonneDeDate(d, auj = aujourdhui()) {
   const j = joursJusqua(d, auj);
   return j <= 0 ? 'auj' : j <= 7 ? 'semaine' : j <= 31 ? 'mois' : 'plus_tard';
 }
+
+// ---------- temps réel ----------
+/**
+ * La ligne reçue de la base (« nouveau ») est-elle déjà ce que l'appli affiche (« local ») ?
+ * Sert à ignorer l'écho de ses propres écritures. Seuls les champs que l'appli connaît comptent ;
+ * les dates tenues par la base (modifie_le, trie_le) sont ignorées.
+ */
+export function memeContenu(local, nouveau, ignores = ['modifie_le', 'trie_le']) {
+  if (!local || !nouveau) return false;
+  return Object.keys(nouveau).every((k) => !(k in local) || ignores.includes(k)
+    || JSON.stringify(local[k] ?? null) === JSON.stringify(nouveau[k] ?? null));
+}
+/** Écho à ignorer : même contenu, et toujours ouvert (une tâche faite ou abandonnée doit quitter la liste au rechargement). */
+export function echoInutile(local, nouveau) {
+  return ['a_trier', 'a_faire', 'en_cours'].includes(nouveau?.etat) && memeContenu(local, nouveau);
+}
+
+// ---------- rappels ----------
+/**
+ * Rappels à programmer : ceux des prochaines 24 h (ou passés depuis moins d'une heure), pas encore montrés
+ * (« vus » : clé -> date), et dont l'élément est encore ouvert. Renvoie [{ r, item, cle, delai (ms, ≥ 0) }].
+ */
+export function rappelsAProgrammer(items, rappels, vus, maintenant) {
+  const ouverts = new Map(items.map((i) => [i.id, i]));
+  const res = [];
+  for (const r of rappels || []) {
+    const cle = r.id + '|' + r.quand;
+    if (vus[cle]) continue;
+    const item = r.item_id ? ouverts.get(r.item_id) : null;
+    if (r.item_id && !item) continue; // élément fait ou supprimé
+    const delai = new Date(r.quand) - maintenant;
+    if (delai < -3600e3 || delai > 24 * 3600e3) continue;
+    res.push({ r, item, cle, delai: Math.max(0, delai) });
+  }
+  return res;
+}
+
+// ---------- dictée ----------
+/** Met bout à bout deux morceaux dictés : point entre les phrases, majuscule au début de chacune. */
+export function joindre(a, b) {
+  a = a.trimEnd(); b = b.trim();
+  if (!b) return a;
+  if (!a) return b.charAt(0).toUpperCase() + b.slice(1);
+  return a + (/[.!?…]$/.test(a) ? ' ' : '. ') + b.charAt(0).toUpperCase() + b.slice(1);
+}

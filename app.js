@@ -1,11 +1,13 @@
 // Appli Tâches : affichage et capture rapide. C'est Claude qui trie, ordonne et met à jour la liste ;
 // l'appli ne fait qu'ajouter des éléments « à trier » et cocher ce qui est fait.
-import { createClient } from './vendor/supabase-js-2.45.4.js';
-import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
-import { echap, aujourdhui, isoJour, dateDe, jourSemaine, ajouterJours, heureCourte, minutesDe, UNITES, texteRecurrence, premiereDate, respecte, RANGS_HORIZON, horizonSelonEcheance, calculerDeplacement } from './logique.js?v=1';
+import { sb, $, lire, ecrire, toast } from './commun.js?v=1';
+import { SUPABASE_URL } from './config.js';
+import { brancherNotifications, planifierRappels, demanderPermission } from './notifications.js?v=1';
+import { brancherDictee } from './dictee.js?v=1';
+import { boutonsPanneau } from './panneau.js?v=1';
+import { echap, aujourdhui, isoJour, dateDe, jourSemaine, ajouterJours, heureCourte, minutesDe, UNITES, texteRecurrence, premiereDate, respecte, RANGS_HORIZON, horizonSelonEcheance, calculerDeplacement, echoInutile } from './logique.js?v=2';
 import { rendreMarkdown, texteSimple, tempsDeLecture, ouvrirEcrivain, brancherImages, brancherLiens, retroliens, renommerLiens, creerNoteLiee, fermerEcrivain, cleTitre, liensDe } from './editeur.js?v=4';
 
-const sb = createClient(SUPABASE_URL, SUPABASE_KEY);
 brancherImages(sb);
 // Liens entre notes [[Titre]] : un clic ouvre la note (ou la crée si elle n'existe pas encore).
 brancherLiens({
@@ -22,7 +24,6 @@ brancherLiens({
     allerANote(note.id);
   },
 });
-const $ = (s) => document.querySelector(s);
 
 const HORIZONS = [
   { cle: 'maintenant', nom: 'Maintenant', ouvert: true },
@@ -64,24 +65,8 @@ const etat = {
 };
 
 // ---------- utilitaires ----------
-function lire(cle) { try { return localStorage.getItem('taches.' + cle); } catch { return null; } }
-function ecrire(cle, v) { try { localStorage.setItem('taches.' + cle, v); } catch { /* navigation privée */ } }
 function dateCourte(d) {
   return new Date(d + 'T12:00:00').toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' });
-}
-let minuteurToast;
-function toast(texte, action) {
-  const el = $('#toast');
-  el.innerHTML = `<span>${echap(texte)}</span>`;
-  if (action) {
-    const b = document.createElement('button');
-    b.textContent = action.nom;
-    b.onclick = () => { el.hidden = true; action.faire(); };
-    el.append(b);
-  }
-  el.hidden = false;
-  clearTimeout(minuteurToast);
-  minuteurToast = setTimeout(() => (el.hidden = true), action ? 6000 : 3000);
 }
 
 // ---------- connexion ----------
@@ -98,17 +83,9 @@ function afficherSelonSession(session) {
   $('#ecran-appli').hidden = !connecte;
   if (connecte && !abonnement) {
     charger();
-    abonnement = sb.channel('items')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'items' }, chargerBientot)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'categories' }, chargerBientot)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'sequences' }, chargerBientot)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'rappels' }, chargerBientot)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'checklist' }, chargerBientot)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'propositions' }, chargerBientot)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'questions' }, chargerBientot)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'agenda_evenements' }, chargerBientot)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'articles_courses' }, chargerBientot)
-      .subscribe();
+    abonnement = sb.channel('items');
+    for (const table of Object.keys(PARTIE_DE_TABLE)) abonnement.on('postgres_changes', { event: '*', schema: 'public', table }, surChangement);
+    abonnement.subscribe();
     actionsDeLancement();
   } else if (!connecte && abonnement) {
     sb.removeChannel(abonnement);
@@ -147,49 +124,84 @@ function traduireErreur(err) {
 
 // ---------- données ----------
 // Plusieurs changements d'affilée (réordonner, renommer un projet) : un seul rechargement.
-let minuteurCharger;
-function chargerBientot() { clearTimeout(minuteurCharger); minuteurCharger = setTimeout(charger, 350); }
+// Ce que l'appli lit. Un changement en temps réel ne relit que la partie touchée (voir PARTIE_DE_TABLE).
+const LECTURES = {
+  // La liste elle-même vient d'une seule fonction de la base, partagée avec le widget Android (liste_affichage) :
+  // éléments ouverts + compteurs, catégories, checklist, séquences.
+  liste: () => sb.rpc('liste_affichage'),
+  propositions: () => sb.from('propositions').select('id, item_id, action, changements, raison, revue')
+    .eq('statut', 'en_attente').order('cree_le'),
+  articles: () => sb.from('articles_courses').select('nom, fois, dernier').order('fois', { ascending: false }).order('dernier', { ascending: false }).limit(300),
+  rappels: () => sb.from('rappels').select('id, item_id, titre, texte, quand, relatif_min')
+    .gte('quand', new Date(Date.now() - 3600e3).toISOString()).order('quand'),
+  questions: () => sb.from('questions').select('id, item_id, question, choix').eq('statut', 'en_attente').order('cree_le'),
+  agenda: () => sb.from('agenda_reglages').select('*').maybeSingle(),
+  evenements: () => sb.from('agenda_evenements').select('event_id, titre, jour, heure').eq('statut', 'propose')
+    .gte('jour', aujourdhui()).order('jour').order('heure', { nullsFirst: true }),
+};
+const PARTIE_DE_TABLE = {
+  items: 'liste', categories: 'liste', sequences: 'liste', checklist: 'liste',
+  propositions: 'propositions', articles_courses: 'articles', rappels: 'rappels', questions: 'questions', agenda_evenements: 'evenements',
+};
 
-async function charger() {
+// Plusieurs changements d'affilée (réordonner, renommer un sujet) : un seul rechargement, des seules parties touchées.
+let minuteurCharger;
+let partiesARelire = new Set();
+function chargerBientot(parties = null) {
+  if (!parties) partiesARelire.add('tout');
+  else for (const p of parties) partiesARelire.add(p);
+  clearTimeout(minuteurCharger);
+  minuteurCharger = setTimeout(() => {
+    const p = partiesARelire;
+    partiesARelire = new Set();
+    charger(p.has('tout') ? null : p);
+  }, 350);
+}
+
+/** Un changement reçu en temps réel. L'écho de ce que l'appli vient elle-même d'écrire (déjà à l'écran) est ignoré. */
+function surChangement(e) {
+  const partie = PARTIE_DE_TABLE[e.table];
+  if (!partie) return;
+  if (e.table === 'items' && dejaAJour(e)) return;
+  chargerBientot([partie]);
+}
+function dejaAJour(e) {
+  if (e.eventType === 'DELETE') return !trouver(e.old?.id);
+  const local = e.new && (etat.items.find((i) => i.id === e.new.id) || (etat.courses?.id === e.new.id ? etat.courses : null));
+  return echoInutile(local, e.new);
+}
+
+async function charger(parties = null) {
   // Pendant un glisser-déposer, on ne redessine pas la liste sous le doigt : on recharge au lâcher.
   if (glisse) { glisse.recharger = true; return; }
-  // La liste elle-même vient d'une seule fonction de la base, partagée avec le widget Android (liste_affichage) :
-  // éléments ouverts + compteurs, catégories, checklist, séquences. Le reste (propositions, rappels…) à côté.
-  const [liste, props, articles, rappels, questions, reglagesAgenda, evenements] = await Promise.all([
-    sb.rpc('liste_affichage'),
-    sb.from('propositions').select('id, item_id, action, changements, raison, revue')
-      .eq('statut', 'en_attente').order('cree_le'),
-    sb.from('articles_courses').select('nom, fois, dernier').order('fois', { ascending: false }).order('dernier', { ascending: false }).limit(300),
-    sb.from('rappels').select('id, item_id, titre, texte, quand, relatif_min')
-      .gte('quand', new Date(Date.now() - 3600e3).toISOString()).order('quand'),
-    sb.from('questions').select('id, item_id, question, choix').eq('statut', 'en_attente').order('cree_le'),
-    sb.from('agenda_reglages').select('*').maybeSingle(),
-    sb.from('agenda_evenements').select('event_id, titre, jour, heure').eq('statut', 'propose')
-      .gte('jour', aujourdhui()).order('jour').order('heure', { nullsFirst: true }),
-  ]);
-  const error = liste.error || rappels.error;
+  const noms = Object.keys(LECTURES).filter((n) => !parties || parties.has(n));
+  const r = Object.fromEntries(await Promise.all(noms.map(async (n) => [n, await LECTURES[n]()])));
+  const error = r.liste?.error || r.rappels?.error;
   if (error) { toast('Impossible de charger la liste : ' + error.message); return; }
-  const d = liste.data;
-  // La liste de courses est une tâche à part : elle n'apparaît que dans l'onglet « Courses ».
-  etat.courses = d.courses || null;
-  etat.items = d.items;
-  etat.articles = articles.data || [];
-  etat.categories = d.categories;
-  etat.rappels = rappels.data;
-  etat.sequences = d.sequences;
-  planifierNotifications();
-  etat.checklist = new Map();
-  for (const l of d.checklist) {
-    if (!etat.checklist.has(l.item_id)) etat.checklist.set(l.item_id, []);
-    etat.checklist.get(l.item_id).push(l);
+  if (r.liste) {
+    const d = r.liste.data;
+    // La liste de courses est une tâche à part : elle n'apparaît que dans l'onglet « Courses ».
+    etat.courses = d.courses || null;
+    etat.items = d.items;
+    etat.categories = d.categories;
+    etat.sequences = d.sequences;
+    etat.checklist = new Map();
+    for (const l of d.checklist) {
+      if (!etat.checklist.has(l.item_id)) etat.checklist.set(l.item_id, []);
+      etat.checklist.get(l.item_id).push(l);
+    }
+    // Parents déjà faits (ou abandonnés) d'éléments encore ouverts : juste leur titre.
+    etat.horsListe = new Map(d.hors_liste.map((p) => [p.id, p]));
   }
-  // Parents déjà faits (ou abandonnés) d'éléments encore ouverts : juste leur titre.
-  etat.horsListe = new Map(d.hors_liste.map((p) => [p.id, p]));
-  // Les propositions ne sont pas bloquantes : si la table manque, on affiche quand même la liste.
-  etat.propositions = (props.data || []).filter((p) => etat.items.some((i) => i.id === p.item_id));
-  etat.questions = questions.data || []; // non bloquant non plus
-  etat.agenda = reglagesAgenda.data || null; // agenda et mails : non bloquant
-  etat.evenements = evenements.data || [];
+  if (r.articles) etat.articles = r.articles.data || [];
+  if (r.rappels) etat.rappels = r.rappels.data;
+  if (r.liste || r.rappels) planifierNotifications();
+  // Les propositions, questions, agenda ne sont pas bloquants : si une table manque, la liste s'affiche quand même.
+  if (r.propositions) etat.propositionsLues = r.propositions.data || [];
+  etat.propositions = (etat.propositionsLues || []).filter((p) => etat.items.some((i) => i.id === p.item_id));
+  if (r.questions) etat.questions = r.questions.data || [];
+  if (r.agenda) etat.agenda = r.agenda.data || null;
+  if (r.evenements) etat.evenements = r.evenements.data || [];
   if (!$('#dlg-avance').hidden) afficherAvance();
   if (etat.filtre !== 'tout' && etat.filtre !== 'aucune' && !categorie(etat.filtre)) etat.filtre = 'tout';
   afficherFiltres();
@@ -1752,54 +1764,17 @@ document.addEventListener('click', (e) => {
 
 // ---------- notifications sur l'ordinateur (panneau Windows ou navigateur ouvert) ----------
 // Sur le téléphone, c'est l'appli Android qui notifie : la page web ne le fait pas, pour éviter les doublons.
-const NOTIF_ICI = 'Notification' in window && !/Android|iPhone|iPad/i.test(navigator.userAgent);
-let minuteursNotif = [];
-
-function demanderPermissionNotif() {
-  if (NOTIF_ICI && Notification.permission === 'default') Notification.requestPermission().then(planifierNotifications);
-}
-
-function dejaMontres() { try { return JSON.parse(lire('notifies') || '{}'); } catch { return {}; } }
-
-function planifierNotifications() {
-  minuteursNotif.forEach(clearTimeout);
-  minuteursNotif = [];
-  if (!NOTIF_ICI || Notification.permission !== 'granted') return;
-  const vus = dejaMontres();
-  const ouverts = new Map(etat.items.map((i) => [i.id, i]));
-  for (const r of etat.rappels) {
-    const cle = r.id + '|' + r.quand;
-    if (vus[cle]) continue;
-    const item = r.item_id ? ouverts.get(r.item_id) : null;
-    if (r.item_id && !item) continue; // élément fait ou supprimé
-    const delai = new Date(r.quand) - Date.now();
-    if (delai < -3600e3 || delai > 24 * 3600e3) continue;
-    minuteursNotif.push(setTimeout(() => montrerNotif(r, item, cle), Math.max(0, delai)));
-  }
-}
-
-function montrerNotif(r, item, cle) {
-  const vus = dejaMontres();
-  if (vus[cle]) return;
-  // on garde la trace une semaine, pour ne jamais montrer deux fois le même rappel sur cet appareil
-  const limite = Date.now() - 7 * 86400e3;
-  for (const k of Object.keys(vus)) if (vus[k] < limite) delete vus[k];
-  vus[cle] = Date.now();
-  ecrire('notifies', JSON.stringify(vus));
-  const titre = r.titre || (item ? item.titre || item.texte_brut : 'Rappel');
-  let corps = r.texte || '';
-  if (!corps && item?.echeance) corps = 'Échéance : ' + tagEcheance(item).replace(/<[^>]+>/g, '');
-  try {
-    const n = new Notification(titre, { body: corps, tag: cle, icon: 'icons/icon-192.png', requireInteraction: true });
-    n.onclick = () => {
-      window.focus();
-      if (item) allerA(item.id);
-      else if (/^revue/i.test(titre) && etat.propositions?.length) ouvrirRevue();
-      else if (/^question/i.test(titre)) { document.querySelector('[data-vue="liste"]')?.click(); window.scrollTo(0, 0); }
-      n.close();
-    };
-  } catch { /* notifications refusées par le système */ }
-}
+// Le calcul (quels rappels, quand, jamais deux fois) est dans notifications.js ; ici, quoi ouvrir au clic.
+brancherNotifications({
+  corps: (item) => (item?.echeance ? 'Échéance : ' + tagEcheance(item).replace(/<[^>]+>/g, '') : ''),
+  ouvrir: (item, titre) => {
+    if (item) allerA(item.id);
+    else if (/^revue/i.test(titre) && etat.propositions?.length) ouvrirRevue();
+    else if (/^question/i.test(titre)) { document.querySelector('[data-vue="liste"]')?.click(); window.scrollTo(0, 0); }
+  },
+});
+function planifierNotifications() { planifierRappels(etat.items, etat.rappels); }
+function demanderPermissionNotif() { demanderPermission(planifierNotifications); }
 
 // Le PC peut se mettre en veille : on reprogramme régulièrement, et au retour sur la page.
 setInterval(() => { if (abonnement) charger(); }, 10 * 60 * 1000);
@@ -2072,77 +2047,16 @@ $('#suggestions').addEventListener('click', async (e) => {
   if (await ajouterArticles(b.dataset.article)) { saisie.value = ''; ajusterHauteur(); afficherSuggestions(); }
 });
 
-const Reconnaissance = window.SpeechRecognition || window.webkitSpeechRecognition;
-let reco = null;
-const micro = $('#btn-micro');
-if (!Reconnaissance) micro.hidden = true;
-
-// Dictée longue : le navigateur coupe la reconnaissance à chaque pause ; on la relance tant que
-// Jérémie n'a pas retouché le micro (ou envoyé), et on met les morceaux bout à bout.
-let dicteeVoulue = false;
-let dicteeAcquis = '';
-let dicteeDerniereParole = 0;
-const DICTEE_SILENCE_MAX = 3 * 60 * 1000; // arrêt tout seul après 3 minutes sans un mot
-
-function joindre(a, b) {
-  a = a.trimEnd(); b = b.trim();
-  if (!b) return a;
-  if (!a) return b.charAt(0).toUpperCase() + b.slice(1);
-  return a + (/[.!?…]$/.test(a) ? ' ' : '. ') + b.charAt(0).toUpperCase() + b.slice(1);
-}
-
-function demarrerDictee() {
-  if (!Reconnaissance || reco) return;
-  dicteeVoulue = true;
-  dicteeAcquis = saisie.value;
-  dicteeDerniereParole = Date.now();
-  micro.classList.add('ecoute');
-  micro.title = 'Terminer la dictée';
-  toast('J’écoute… parle aussi longtemps que tu veux, retouche 🎤 pour finir.');
-  ecouterMorceau();
-}
-
-function ecouterMorceau() {
-  reco = new Reconnaissance();
-  reco.lang = 'fr-FR';
-  reco.interimResults = true;
-  reco.continuous = false; // plus fiable sur Android (pas de phrases en double) ; la relance fait le reste
-  let morceau = '';
-  reco.onresult = (ev) => {
-    let fini = '', provisoire = '';
-    for (const r of ev.results) (r.isFinal ? (fini += r[0].transcript + ' ') : (provisoire += r[0].transcript));
-    morceau = (fini + provisoire).trim();
-    dicteeDerniereParole = Date.now();
-    saisie.value = joindre(dicteeAcquis, morceau);
-    sourceSaisie = 'vocal';
-    ajusterHauteur();
-  };
-  reco.onerror = (ev) => {
-    if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed' || ev.error === 'audio-capture') {
-      dicteeVoulue = false;
-      toast('Dictée impossible : ' + ev.error);
-    } else if (ev.error !== 'no-speech' && ev.error !== 'aborted' && ev.error !== 'network') {
-      toast('Dictée : ' + ev.error);
-    }
-  };
-  reco.onend = () => {
-    dicteeAcquis = joindre(dicteeAcquis, morceau);
-    reco = null;
-    if (dicteeVoulue && Date.now() - dicteeDerniereParole < DICTEE_SILENCE_MAX && !document.hidden) {
-      setTimeout(() => { if (dicteeVoulue && !reco) ecouterMorceau(); }, 150);
-      return;
-    }
-    dicteeVoulue = false;
-    micro.classList.remove('ecoute');
-    micro.title = 'Dicter';
-    saisie.value = dicteeAcquis;
-    ajusterHauteur();
-    saisie.focus();
-  };
-  try { reco.start(); } catch { reco = null; dicteeVoulue = false; micro.classList.remove('ecoute'); }
-}
-function arreterDictee() { dicteeVoulue = false; if (reco) reco.stop(); }
-micro.addEventListener('click', () => (reco ? arreterDictee() : demarrerDictee()));
+// Dictée longue (dictee.js) : le texte dicté arrive dans le champ d'ajout, marqué « vocal ».
+const dictee = brancherDictee({
+  champ: saisie,
+  bouton: $('#btn-micro'),
+  message: toast,
+  surTexte: () => { sourceSaisie = 'vocal'; ajusterHauteur(); },
+  surFin: ajusterHauteur,
+});
+function demarrerDictee() { dictee.demarrer(); }
+function arreterDictee() { dictee.arreter(); }
 
 // ?item=<id> (bouton « Échéance, répéter… » de l'appli Android) : ouvre directement le détail de la tâche.
 let itemDemande = new URLSearchParams(location.search).get('item');
@@ -2189,56 +2103,8 @@ if (BUREAU) setInterval(() => { charger(); }, 15 * 60 * 1000);
 let jourAffiche = aujourdhui();
 setInterval(() => { if (aujourdhui() !== jourAffiche) { jourAffiche = aujourdhui(); if (abonnement) charger(); } }, 5 * 60 * 1000);
 
-// Panneau Windows (appli « MesTaches », version 1.1.2 et suivantes) : un bouton pour masquer le panneau.
-// Le panneau intercepte l'ouverture de « taches://masquer » ; Ctrl+Alt+T le rappelle.
-if (/TachesPanneau\//.test(navigator.userAgent) && !new URLSearchParams(location.search).has('ecrire')) {
-  const masquer = document.createElement('button');
-  masquer.className = 'btn-masquer';
-  masquer.type = 'button';
-  masquer.title = 'Masquer (Ctrl+Alt+T pour revenir)';
-  masquer.setAttribute('aria-label', 'Masquer le panneau');
-  masquer.textContent = '—';
-  masquer.addEventListener('click', () => window.open('taches://masquer'));
-  document.body.append(masquer);
-  // Cadenas (panneau 2 et suivants) : verrouille ou libère la position du panneau.
-  if (/TachesPanneau\/([2-9]|\d\d)/.test(navigator.userAgent)) {
-    const verrou = document.createElement('button');
-    verrou.className = 'btn-verrou';
-    verrou.type = 'button';
-    verrou.title = 'Verrouiller / déverrouiller la position';
-    verrou.setAttribute('aria-label', 'Verrouiller la position du panneau');
-    verrou.addEventListener('click', () => window.open('taches://verrou'));
-    document.body.append(verrou);
-  }
-  // Panneau 3 et suivants : deux boutons, « masquer complètement » (✕) et « réduire » en petite barre (—).
-  // En petite barre, le panneau ajoute .reduit au body : on ne montre plus que la barre, sans aucune tâche.
-  if (/TachesPanneau\/([3-9]|\d\d)/.test(navigator.userAgent)) {
-    masquer.textContent = '✕';
-    masquer.title = 'Masquer complètement (Ctrl+Alt+T pour revenir)';
-    const reduire = document.createElement('button');
-    reduire.className = 'btn-reduire';
-    reduire.type = 'button';
-    reduire.title = 'Réduire en petite barre';
-    reduire.setAttribute('aria-label', 'Réduire le panneau en petite barre');
-    reduire.textContent = '—';
-    reduire.addEventListener('click', () => window.open('taches://reduire'));
-    document.body.append(reduire);
-    const barre = document.createElement('div');
-    barre.className = 'barre-reduite';
-    barre.innerHTML = '<span class="poignee">Tâches</span>' +
-      '<button type="button" class="agrandir" title="Agrandir" aria-label="Agrandir le panneau">▢</button>' +
-      '<button type="button" class="fermer" title="Masquer complètement" aria-label="Masquer le panneau">✕</button>';
-    barre.querySelector('.agrandir').addEventListener('click', () => window.open('taches://agrandir'));
-    barre.querySelector('.fermer').addEventListener('click', () => window.open('taches://masquer'));
-    // Position verrouillée : la barre ne se déplace plus, un clic sur « Tâches » rouvre le panneau.
-    barre.querySelector('.poignee').addEventListener('click', () => {
-      if (document.body.classList.contains('verrouille')) window.open('taches://agrandir');
-    });
-    document.body.append(barre);
-    document.body.classList.add('panneau3');
-  }
-  document.body.classList.add('panneau');
-}
+// Boutons du panneau Windows (masquer, verrouiller, réduire) : panneau.js.
+if (!new URLSearchParams(location.search).has('ecrire')) boutonsPanneau();
 
 // ---------- rangées de pastilles (catégories, projets) : défilement à la molette et en faisant glisser ----------
 // Quand il y a trop de pastilles, la rangée défile : molette (verticale ou horizontale), clic maintenu

@@ -1,0 +1,34 @@
+// Ce que l'appli (app.js) et la Carte (carte.js) partagent et qui touche au navigateur :
+// le client Supabase, le stockage local, le message en bas de l'écran, le journal.
+// (La logique pure, sans navigateur, est dans logique.js.)
+import { createClient } from './vendor/supabase-js-2.45.4.js';
+import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
+import { echap } from './logique.js?v=2';
+
+export const sb = createClient(SUPABASE_URL, SUPABASE_KEY);
+export const $ = (s) => document.querySelector(s);
+
+/** Réglage gardé sur cet appareil (clé préfixée « taches. »). */
+export function lire(cle) { try { return localStorage.getItem('taches.' + cle); } catch { return null; } }
+export function ecrire(cle, v) { try { localStorage.setItem('taches.' + cle, v); } catch { /* navigation privée */ } }
+
+/** Message en bas de l'écran, avec un bouton facultatif { nom, faire } (« Annuler »). */
+let minuteurToast;
+export function toast(texte, action, { duree = action ? 6000 : 3000 } = {}) {
+  const el = $('#toast');
+  el.innerHTML = `<span>${echap(texte)}</span>`;
+  if (action) {
+    const b = document.createElement('button');
+    b.textContent = action.nom;
+    b.onclick = () => { el.hidden = true; action.faire(); };
+    el.append(b);
+  }
+  el.hidden = false;
+  clearTimeout(minuteurToast);
+  minuteurToast = setTimeout(() => (el.hidden = true), duree);
+}
+
+/** Inscrit une action au journal (lu par le tri de Claude : par = 'appli' ou 'jeremie'). */
+export async function journal(item_id, action, avant, apres, par = 'appli') {
+  return sb.from('journal').insert({ item_id, action, avant, apres, par });
+}
