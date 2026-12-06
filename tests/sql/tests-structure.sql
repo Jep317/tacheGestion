@@ -21,11 +21,15 @@ begin
   assert n = 14, format('14 déclencheurs attendus, %s trouvés', n);
 
   select count(*) into n from pg_proc p join pg_namespace s on s.oid = p.pronamespace where s.nspname = 'public';
-  assert n = 34, format('34 fonctions attendues, %s trouvées', n);
+  assert n = 35, format('35 fonctions attendues, %s trouvées', n);
 
   select string_agg(x, ', ') into manquantes from unnest(array['liste_affichage', 'deplacer_item', 'maintenance_items', 'est_autorise', 'sequences_actualiser']) x
     where not exists (select 1 from pg_proc p join pg_namespace s on s.oid = p.pronamespace where s.nspname = 'public' and p.proname = x);
   assert manquantes is null, 'fonctions manquantes : ' || manquantes;
+
+  select count(*) into n from pg_trigger t join pg_class c on c.oid = t.tgrelid join pg_namespace s on s.oid = c.relnamespace
+    where s.nspname = 'auth' and c.relname = 'users' and t.tgname = 'bloque_inscription' and t.tgenabled <> 'D';
+  assert n = 1, 'inscriptions fermées : déclencheur bloque_inscription absent';
 
   select count(*) into n from cron.job where jobname in ('maintenance-items', 'sequences') and active;
   assert n = 2, 'tâches planifiées maintenance-items et sequences attendues';

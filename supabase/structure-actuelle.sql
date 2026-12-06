@@ -1,7 +1,7 @@
 -- =====================================================================
 -- Structure complète de la base « taches », relevée sur la base en ligne le 2026-12-06.
 -- C'est une photo de référence (pour lire d'un coup d'œil ce qui existe), pas un script à rejouer :
--- l'historique des changements est dans les fichiers numérotés 01_… à 16_…, dans l'ordre.
+-- l'historique des changements est dans les fichiers numérotés 01_… à 17_…, dans l'ordre.
 -- Le code des fonctions est dans ces fichiers (liste en bas, avec le fichier de chacune).
 -- Pour la remettre à jour : demander à Claude « relève la structure de la base ».
 -- =====================================================================
@@ -329,6 +329,8 @@ create trigger items_sequence_suivie_maj after update of etat, sequence_id, titr
 create trigger items_verifie_parent before insert or update of parent_id, type on public.items for each row execute function verifie_parent();
 create trigger items_versions_notes after update of titre, details on public.items for each row when (((new.type = 'note'::item_type) and ((old.titre is distinct from new.titre) or (old.details is distinct from new.details)))) execute function garder_version_note();
 create trigger sequences_reglages after insert or update on public.sequences for each row execute function sequences_reglages();
+-- sur les comptes (schéma auth) :
+create trigger bloque_inscription before insert on auth.users for each row execute function public.bloque_inscription();
 
 -- ---------- accès (RLS : toutes les tables, réservées au compte de Jérémie via est_autorise()) ----------
 alter table public.agenda_evenements enable row level security;
@@ -382,6 +384,7 @@ create policy autorises_types_liens_suppr on public.types_liens for delete to au
 
 -- ---------- fonctions (code dans le fichier indiqué ; la dernière version l'emporte) ----------
 -- Accès          est_autorise()                                              02_acces_reserve.sql
+--                bloque_inscription() (inscriptions fermées)                 17_inscriptions_fermees.sql
 -- Liste          liste_affichage(), deplacer_item(…)                         14_liste_affichage.sql
 -- Tri mécanique  maintenance_items(), touche_modifie_le()                    15_maintenance_items.sql
 -- Récurrence     echeance_suivante, heure_rappel, horizon_selon_echeance,
