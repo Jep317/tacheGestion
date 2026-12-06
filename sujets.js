@@ -1,6 +1,6 @@
 // Sujets (colonne items.projet) : Claude les crée en rangeant ; ici Jérémie peut les corriger
 // (changer le sujet d'un élément, renommer, fusionner, supprimer) depuis la fenêtre « Sujets ».
-import { sb, $, ecrire, toast } from './commun.js?v=1';
+import { sb, $, ecrire, toast, journalPlusieurs } from './commun.js?v=2';
 import { echap, cleProjet } from './logique.js?v=4';
 
 /** `etat` = état de l'appli (items, projet choisi) ; `estNote(i)` ; `recharger()` relit la liste. */
@@ -26,7 +26,7 @@ export function brancherSujets({ etat, estNote, recharger }) {
     if (!items.length) return true;
     const { error } = await sb.from('items').update({ projet: nom }).in('id', items.map((i) => i.id));
     if (error) { toast('Modification impossible : ' + error.message); recharger(); return false; }
-    await sb.from('journal').insert(items.map((i) => ({ item_id: i.id, action, avant: { projet: i.projet ?? null }, apres: { projet: nom }, par: 'jeremie' }))); // une ligne par élément, en un seul envoi
+    await journalPlusieurs(items.map((i) => ({ item_id: i.id, action, avant: { projet: i.projet ?? null }, apres: { projet: nom } })), 'jeremie');
     return true;
   }
 

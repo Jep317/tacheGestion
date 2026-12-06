@@ -1,12 +1,12 @@
 // Appli Tâches : affichage et capture rapide. C'est Claude qui trie, ordonne et met à jour la liste ;
 // l'appli ne fait qu'ajouter des éléments « à trier » et cocher ce qui est fait.
-import { sb, $, lire, ecrire, toast } from './commun.js?v=1';
+import { sb, $, lire, ecrire, toast, journal, journalPlusieurs } from './commun.js?v=2';
 import { SUPABASE_URL } from './config.js';
 import { brancherNotifications, planifierRappels, demanderPermission } from './notifications.js?v=1';
 import { brancherDictee } from './dictee.js?v=1';
 import { boutonsPanneau } from './panneau.js?v=1';
-import { brancherEcheances } from './echeances.js?v=1';
-import { brancherSujets } from './sujets.js?v=1';
+import { brancherEcheances } from './echeances.js?v=2';
+import { brancherSujets } from './sujets.js?v=2';
 import { brancherCourses } from './courses.js?v=1';
 import { brancherCategories } from './categories.js?v=1';
 import { brancherGlisser, glisseEnCours, rechargerApres } from './glisser.js?v=1';
@@ -227,7 +227,7 @@ async function ajouter(texte, source, type) {
   const ligne = type ? { texte_brut: texte, source, type } : { texte_brut: texte, source };
   const { data, error } = await sb.from('items').insert(ligne).select('id').single();
   if (error) { toast('Ajout impossible : ' + error.message); return false; }
-  await sb.from('journal').insert({ item_id: data.id, action: 'cree', apres: ligne, par: 'appli' });
+  await journal(data.id, 'cree', null, ligne);
   toast(type === 'note' ? 'Note ajoutée. Claude la rangera.' : 'Ajouté. Claude le rangera.');
   charger();
   return true;
@@ -238,9 +238,7 @@ async function changerEtat(item, nouvelEtat, { recharger = true } = {}) {
   const maj = { etat: nouvelEtat, fait_le: nouvelEtat === 'fait' ? new Date().toISOString() : null };
   const { error } = await sb.from('items').update(maj).eq('id', item.id);
   if (error) { toast('Modification impossible : ' + error.message); return; }
-  await sb.from('journal').insert({
-    item_id: item.id, action: nouvelEtat === 'fait' ? 'termine' : 'modifie', avant, apres: maj, par: 'appli',
-  });
+  await journal(item.id, nouvelEtat === 'fait' ? 'termine' : 'modifie', avant, maj);
   if (recharger) charger();
 }
 
@@ -249,7 +247,7 @@ async function changerCategorie(item, categorieId) {
   const apres = { categorie_id: categorieId || null };
   const { error } = await sb.from('items').update(apres).eq('id', item.id);
   if (error) { toast('Modification impossible : ' + error.message); return; }
-  await sb.from('journal').insert({ item_id: item.id, action: 'modifie', avant, apres, par: 'appli' });
+  await journal(item.id, 'modifie', avant, apres);
   charger();
 }
 
@@ -300,9 +298,6 @@ function visibleSeule(i, visibles) {
   return i.horizon && p.horizon && RANG[i.horizon] < RANG[p.horizon];
 }
 
-async function journal(item_id, action, avant, apres) {
-  await sb.from('journal').insert({ item_id, action, avant, apres, par: 'appli' });
-}
 
 /** Marque une tâche faite. Si elle a des sous-tâches ouvertes, propose de les clore aussi ;
  *  si c'était la dernière sous-tâche ouverte de son parent, propose de clore le parent. */
@@ -644,13 +639,13 @@ async function supprimerItem(item) {
   const res = await Promise.all(touches.map((t) => sb.from('items').update({ etat: 'abandonne' }).eq('id', t.id)));
   const err = res.find((x) => x.error);
   if (err) { toast('Suppression impossible : ' + err.error.message); charger(); return; }
-  await sb.from('journal').insert(touches.map((t) => ({ item_id: t.id, action: 'supprime', avant: { etat: t.etat }, apres: { etat: 'abandonne' }, par: 'jeremie' })));
+  await journalPlusieurs(touches.map((t) => ({ item_id: t.id, action: 'supprime', avant: { etat: t.etat }, apres: { etat: 'abandonne' } })), 'jeremie');
   etat.ouverts.forEach((k) => { if (k.endsWith(item.id)) etat.ouverts.delete(k); });
   toast(note ? 'Note supprimée.' : 'Tâche supprimée.', {
     nom: 'Annuler',
     faire: async () => {
       await Promise.all(anciens.map(([id, e]) => sb.from('items').update({ etat: e }).eq('id', id)));
-      await sb.from('journal').insert(anciens.map(([id, e]) => ({ item_id: id, action: 'supprime', avant: { etat: 'abandonne' }, apres: { etat: e, annule: true }, par: 'jeremie' })));
+      await journalPlusieurs(anciens.map(([id, e]) => ({ item_id: id, action: 'supprime', avant: { etat: 'abandonne' }, apres: { etat: e, annule: true } })), 'jeremie');
       charger();
     },
   });
@@ -1178,7 +1173,7 @@ async function changerGroupe(item, saisi) {
   if ((nom || null) === ((item.groupe || '').trim() || null)) return;
   const { error } = await sb.from('items').update({ groupe: nom }).eq('id', item.id);
   if (error) { toast('Modification impossible : ' + error.message); charger(); return; }
-  await sb.from('journal').insert({ item_id: item.id, action: 'groupe_change', avant: { groupe: item.groupe ?? null }, apres: { groupe: nom }, par: 'jeremie' });
+  await journal(item.id, 'groupe_change', { groupe: item.groupe ?? null }, { groupe: nom }, 'jeremie');
   toast(nom ? 'Groupe : « ' + nom + ' ».' : 'Retirée de son groupe.');
   charger();
 }
@@ -1361,7 +1356,7 @@ async function majItem(item, champs, message) {
   const avant = Object.fromEntries(Object.keys(champs).map((k) => [k, item[k] ?? null]));
   const { error } = await sb.from('items').update(champs).eq('id', item.id);
   if (error) { toast('Modification impossible : ' + error.message); charger(); return false; }
-  await sb.from('journal').insert({ item_id: item.id, action: 'modifie', avant, apres: champs, par: 'appli' });
+  await journal(item.id, 'modifie', avant, champs);
   if (message) toast(message);
   charger();
   return true;

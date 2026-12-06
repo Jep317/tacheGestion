@@ -28,7 +28,14 @@ export function toast(texte, action, { duree = action ? 6000 : 3000 } = {}) {
   minuteurToast = setTimeout(() => (el.hidden = true), duree);
 }
 
-/** Inscrit une action au journal (lu par le tri de Claude : par = 'appli' ou 'jeremie'). */
-export async function journal(item_id, action, avant, apres, par = 'appli') {
+/** Inscrit une action au journal (lu par le tri de Claude et la maintenance : par = 'appli' pour un
+ *  changement fait par l'appli, 'jeremie' pour un choix explicite de Jérémie, comme un glisser-déposer).
+ *  C'est le seul endroit des applis web qui écrit dans le journal. */
+export async function journal(item_id, action, avant = null, apres = null, par = 'appli') {
   return sb.from('journal').insert({ item_id, action, avant, apres, par });
+}
+/** Plusieurs lignes de journal en un seul envoi : [{ item_id, action, avant, apres }], même `par` pour toutes. */
+export async function journalPlusieurs(lignes, par = 'appli') {
+  if (!lignes.length) return { error: null };
+  return sb.from('journal').insert(lignes.map(({ item_id, action, avant = null, apres = null }) => ({ item_id, action, avant, apres, par })));
 }
