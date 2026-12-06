@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   echap, aujourdhui, isoJour, dateDe, jourSemaine, ajouterJours, joursJusqua, heureCourte, minutesDe,
-  horizonSelonEcheance, texteRecurrence, premiereDate, respecte, calculerDeplacement, empiler, planSequence, colonneDeDate,
+  horizonSelonEcheance, texteRecurrence, premiereDate, respecte, calculerDeplacement, empiler, planSequence, colonneDeDate, cleProjet,
 } from '../logique.js';
 
 test('echap neutralise le HTML', () => {
@@ -197,4 +197,9 @@ test('joindre : morceaux de dictée mis bout à bout', async () => {
   assert.equal(joindre('Acheter du pain', 'appeler maman'), 'Acheter du pain. Appeler maman');
   assert.equal(joindre('Fini ?', 'oui'), 'Fini ? Oui');
   assert.equal(joindre('Texte  ', '   '), 'Texte');
+});
+
+test('cleProjet : même sujet malgré la casse et les espaces', () => {
+  assert.equal(cleProjet('  Impro '), 'impro');
+  assert.equal(cleProjet(null), '');
 });

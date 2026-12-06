@@ -219,6 +219,9 @@ export function rappelsAProgrammer(items, rappels, vus, maintenant) {
 
 // ---------- dictée ----------
 /** Met bout à bout deux morceaux dictés : point entre les phrases, majuscule au début de chacune. */
+/** Clé d'un sujet ou d'un groupe : sans espaces autour, sans majuscules (« Impro » = « impro  »). */
+export function cleProjet(nom) { return (nom || '').trim().toLowerCase(); }
+
 export function joindre(a, b) {
   a = a.trimEnd(); b = b.trim();
   if (!b) return a;

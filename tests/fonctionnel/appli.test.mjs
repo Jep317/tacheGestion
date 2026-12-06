@@ -47,7 +47,7 @@ const ITEMS = [
 ];
 
 /** Ouvre l'appli avec une session simulée ; renvoie la page et la liste des écritures envoyées à « Supabase ». */
-async function ouvrir({ connecte = true, userAgent } = {}) {
+async function ouvrir({ connecte = true, userAgent, liste: autre = {} } = {}) {
   const contexte = await navigateur.newContext({ locale: 'fr-FR', timezoneId: 'Europe/Paris', serviceWorkers: 'block', ...(userAgent ? { userAgent } : {}) });
   const ecritures = [];
   const erreurs = [];
@@ -65,7 +65,7 @@ async function ouvrir({ connecte = true, userAgent } = {}) {
     const url = new URL(req.url());
     const table = url.pathname.split('/rest/v1/')[1];
     if (table === 'rpc/liste_affichage') {
-      const liste = { jour: AUJ, items: ITEMS, courses: null, hors_liste: [], categories: [{ id: 'c1', nom: 'Maison', ordre: 1 }], checklist: [], sequences: [] };
+      const liste = { jour: AUJ, items: ITEMS, courses: null, hors_liste: [], categories: [{ id: 'c1', nom: 'Maison', ordre: 1 }], checklist: [], sequences: [], ...autre };
       return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(liste) });
     }
     if (req.method() !== 'GET') {
@@ -191,6 +191,49 @@ test('fenêtre Catégories : la liste s\'affiche et un ajout passe par la table 
   assert.equal(j.corps.action, 'categorie_creee');
   await page.keyboard.press('Escape');
   assert.equal(await page.locator('#dlg-categories').isHidden(), true);
+  assert.deepEqual(erreurs, []);
+  await fermer();
+});
+
+test('courses : ajouter plusieurs articles sans doublon, puis modifier un article', { skip: !chromium && 'playwright absent' }, async () => {
+  const courses = { id: 'k1', type: 'tache', special: 'courses', titre: '🛒 Courses', etat: 'a_faire' };
+  const checklist = [{ id: 'l1', item_id: 'k1', texte: 'Beurre', coche: false, ordre: 1 }];
+  const { page, ecritures, erreurs, fermer } = await ouvrir({ liste: { courses, checklist } });
+  await page.locator('#vue-liste').getByText('Appeler le garage').waitFor();
+  await page.locator('[data-vue="courses"]').click();
+  await page.locator('#liste-courses').getByText('Beurre').waitFor();
+  assert.match(await page.locator('[data-vue="courses"]').innerText(), /Courses 1/);
+  await page.locator('#saisie').fill('lait, pain, beurre');
+  await page.locator('#saisie').press('Enter');
+  await page.waitForFunction(() => document.querySelector('#saisie').value === '');
+  const ajout = ecritures.find((e) => e.table === 'checklist' && e.methode === 'POST');
+  assert.deepEqual(ajout.corps.map((l) => [l.texte, l.ordre]), [['lait', 2], ['pain', 3]]); // « beurre » est déjà dans la liste
+  await page.locator('[data-article-modifier="l1"]').click({ force: true });
+  await page.locator('[data-article-champ="l1"]').fill('Beurre doux');
+  await page.locator('[data-article-champ="l1"]').press('Enter');
+  await page.waitForFunction(() => document.body.innerText.includes('Beurre doux'));
+  let modif;
+  for (let n = 0; n < 50 && !modif; n++) { modif = ecritures.find((e) => e.table === 'checklist' && e.methode === 'PATCH'); await page.waitForTimeout(100); }
+  assert.deepEqual(modif.corps, { texte: 'Beurre doux' });
+  assert.deepEqual(erreurs, []);
+  await fermer();
+});
+
+test('fenêtre Sujets : renommer un sujet change ses éléments et l\'inscrit au journal', { skip: !chromium && 'playwright absent' }, async () => {
+  const { page, ecritures, erreurs, fermer } = await ouvrir();
+  await page.locator('#vue-liste').getByText('Appeler le garage').waitFor();
+  await page.getByRole('tab', { name: 'Notes' }).click();
+  await page.locator('#projets [data-gerer-projets]').click();
+  const champ = page.locator('#liste-projets [data-renommer-projet="impro"]');
+  assert.equal(await champ.inputValue(), 'Impro');
+  await champ.fill('Théâtre');
+  await champ.press('Enter');
+  let j;
+  for (let n = 0; n < 50 && !j; n++) { j = ecritures.find((e) => e.table === 'journal'); await page.waitForTimeout(100); }
+  const modif = ecritures.find((e) => e.table === 'items' && e.methode === 'PATCH');
+  assert.deepEqual(modif.corps, { projet: 'Théâtre' });
+  assert.match(decodeURIComponent(modif.filtre), /id=in\.\("?00000000-0000-0000-0000-000000000004"?\)/);
+  assert.equal(j.corps[0].action, 'projet_renomme');
   assert.deepEqual(erreurs, []);
   await fermer();
 });
