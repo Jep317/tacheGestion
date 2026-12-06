@@ -176,6 +176,25 @@ test('glisser une tâche au-dessus d\'une autre appelle deplacer_item (même fon
   await fermer();
 });
 
+test('fenêtre Catégories : la liste s\'affiche et un ajout passe par la table et le journal', { skip: !chromium && 'playwright absent' }, async () => {
+  const { page, ecritures, erreurs, fermer } = await ouvrir();
+  await page.locator('#vue-liste').getByText('Appeler le garage').waitFor();
+  await page.locator('#filtres [data-gerer]').click();
+  await page.locator('#liste-categories [data-renommer]').first().waitFor();
+  assert.equal(await page.locator('#liste-categories [data-renommer]').first().inputValue(), 'Maison');
+  await page.locator('#nouvelle-categorie').fill('Jardin');
+  await page.locator('#nouvelle-categorie').press('Enter');
+  await page.waitForFunction(() => document.querySelector('#nouvelle-categorie').value === '');
+  const ajout = ecritures.find((e) => e.table === 'categories' && e.methode === 'POST');
+  assert.deepEqual(ajout.corps, { nom: 'Jardin', ordre: 2 });
+  const j = ecritures.find((e) => e.table === 'journal');
+  assert.equal(j.corps.action, 'categorie_creee');
+  await page.keyboard.press('Escape');
+  assert.equal(await page.locator('#dlg-categories').isHidden(), true);
+  assert.deepEqual(erreurs, []);
+  await fermer();
+});
+
 test('dans le panneau Windows : boutons masquer, verrouiller, réduire', { skip: !chromium && 'playwright absent' }, async () => {
   const { page, erreurs, fermer } = await ouvrir({ userAgent: 'Mozilla/5.0 TachesPanneau/3' });
   await page.locator('#vue-liste').getByText('Appeler le garage').waitFor();

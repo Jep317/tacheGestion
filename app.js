@@ -5,6 +5,8 @@ import { SUPABASE_URL } from './config.js';
 import { brancherNotifications, planifierRappels, demanderPermission } from './notifications.js?v=1';
 import { brancherDictee } from './dictee.js?v=1';
 import { boutonsPanneau } from './panneau.js?v=1';
+import { brancherCategories } from './categories.js?v=1';
+import { brancherGlisser, glisseEnCours, rechargerApres } from './glisser.js?v=1';
 import { echap, aujourdhui, isoJour, dateDe, jourSemaine, ajouterJours, heureCourte, minutesDe, UNITES, texteRecurrence, premiereDate, respecte, RANGS_HORIZON, horizonSelonEcheance, calculerDeplacement, echoInutile } from './logique.js?v=2';
 import { rendreMarkdown, texteSimple, tempsDeLecture, ouvrirEcrivain, brancherImages, brancherLiens, retroliens, renommerLiens, creerNoteLiee, fermerEcrivain, cleTitre, liensDe } from './editeur.js?v=4';
 
@@ -173,7 +175,7 @@ function dejaAJour(e) {
 
 async function charger(parties = null) {
   // Pendant un glisser-déposer, on ne redessine pas la liste sous le doigt : on recharge au lâcher.
-  if (glisse) { glisse.recharger = true; return; }
+  if (glisseEnCours()) { rechargerApres(); return; }
   const noms = Object.keys(LECTURES).filter((n) => !parties || parties.has(n));
   const r = Object.fromEntries(await Promise.all(noms.map(async (n) => [n, await LECTURES[n]()])));
   const error = r.liste?.error || r.rappels?.error;
@@ -848,9 +850,11 @@ document.addEventListener('keydown', (e) => {
 });
 
 // ---------- catégories ----------
-const COULEURS = 8; // teintes définies dans style.css (--c0 … --c7)
-function categorie(id) { return etat.categories.find((c) => c.id === id); }
-function couleur(id) { return Math.max(0, etat.categories.findIndex((c) => c.id === id)) % COULEURS; }
+// Gestion (fenêtre « Catégories ») et couleurs : categories.js.
+const { categorie, couleur, afficherGestion, ouvrirGestion } = brancherCategories({
+  etat,
+  recharger: () => charger(),
+});
 
 function afficherFiltres() {
   const boutons = [['tout', 'Tout'], ...etat.categories.map((c) => [c.id, c.nom])];
@@ -868,73 +872,6 @@ function choisirFiltre(f) {
   afficher();
 }
 
-function afficherGestion() {
-  const cats = etat.categories;
-  const compte = (id) => etat.items.filter((i) => i.categorie_id === id).length;
-  $('#liste-categories').innerHTML = cats.length ? cats.map((c, n) => `
-    <li data-cat="${c.id}">
-      <span class="pastille c${couleur(c.id)}"></span>
-      <input value="${echap(c.nom)}" maxlength="40" aria-label="Nom de la catégorie" data-renommer="${c.id}">
-      <span class="discret petit" title="Éléments en cours">${compte(c.id) || ''}</span>
-      <button class="rond petit" data-monter="${c.id}" ${n === 0 ? 'disabled' : ''} aria-label="Monter" title="Monter">↑</button>
-      <button class="rond petit" data-supprimer="${c.id}" aria-label="Supprimer" title="Supprimer">✕</button>
-    </li>`).join('') : '<li class="discret">Aucune catégorie pour l\'instant.</li>';
-}
-
-function ouvrirGestion() {
-  afficherGestion();
-  $('#dlg-categories').hidden = false;
-}
-function fermerGestion() { $('#dlg-categories').hidden = true; }
-
-async function ajouterCategorie(nom) {
-  nom = nom.trim();
-  if (!nom) return false;
-  if (etat.categories.some((c) => c.nom.toLowerCase() === nom.toLowerCase())) { toast('Cette catégorie existe déjà.'); return false; }
-  const ordre = Math.max(0, ...etat.categories.map((c) => c.ordre)) + 1;
-  const { error } = await sb.from('categories').insert({ nom, ordre });
-  if (error) { toast('Ajout impossible : ' + error.message); return false; }
-  await sb.from('journal').insert({ action: 'categorie_creee', apres: { nom }, par: 'appli' });
-  await charger();
-  return true;
-}
-
-async function renommerCategorie(id, nom) {
-  const c = categorie(id);
-  nom = nom.trim();
-  if (!c || !nom || nom === c.nom) { afficherGestion(); return; }
-  const { error } = await sb.from('categories').update({ nom }).eq('id', id);
-  if (error) { toast(/duplicate|unique/i.test(error.message) ? 'Ce nom est déjà pris.' : 'Renommage impossible : ' + error.message); afficherGestion(); return; }
-  await sb.from('journal').insert({ action: 'categorie_renommee', avant: { nom: c.nom }, apres: { nom }, par: 'appli' });
-  toast('Renommée en « ' + nom + ' ».');
-  charger();
-}
-
-async function monterCategorie(id) {
-  const cats = [...etat.categories];
-  const n = cats.findIndex((c) => c.id === id);
-  if (n <= 0) return;
-  [cats[n - 1], cats[n]] = [cats[n], cats[n - 1]];
-  const res = await Promise.all(cats.map((c, k) => (c.ordre === k + 1 ? null : sb.from('categories').update({ ordre: k + 1 }).eq('id', c.id))));
-  const err = res.find((r) => r && r.error);
-  if (err) toast('Modification impossible : ' + err.error.message);
-  charger();
-}
-
-async function supprimerCategorie(id) {
-  const c = categorie(id);
-  if (!c) return;
-  const n = etat.items.filter((i) => i.categorie_id === id).length;
-  const msg = n
-    ? `Supprimer « ${c.nom} » ? Ses ${n} élément(s) restent dans ta liste, sans catégorie : Claude les reclassera.`
-    : `Supprimer « ${c.nom} » ?`;
-  if (!confirm(msg)) return;
-  const { error } = await sb.from('categories').delete().eq('id', id);
-  if (error) { toast('Suppression impossible : ' + error.message); return; }
-  await sb.from('journal').insert({ action: 'categorie_supprimee', avant: { nom: c.nom, elements: n }, par: 'appli' });
-  toast('« ' + c.nom + ' » supprimée.');
-  charger();
-}
 
 // ---------- affichage ----------
 function filtreCategorie(i) {
@@ -1968,28 +1905,6 @@ document.addEventListener('change', (e) => {
   if (item) changerCategorie(item, s.value);
 });
 
-// Fenêtre « Catégories »
-$('#form-categorie').addEventListener('submit', async (e) => {
-  e.preventDefault();
-  const champ = $('#nouvelle-categorie');
-  if (await ajouterCategorie(champ.value)) { champ.value = ''; champ.focus(); }
-});
-$('#liste-categories').addEventListener('click', (e) => {
-  const b = e.target.closest('button');
-  if (!b) return;
-  if (b.dataset.monter) monterCategorie(b.dataset.monter);
-  if (b.dataset.supprimer) supprimerCategorie(b.dataset.supprimer);
-});
-$('#liste-categories').addEventListener('change', (e) => {
-  const c = e.target.closest('[data-renommer]');
-  if (c) renommerCategorie(c.dataset.renommer, c.value);
-});
-$('#liste-categories').addEventListener('keydown', (e) => {
-  if (e.key === 'Enter' && e.target.matches('[data-renommer]')) e.target.blur();
-});
-$('#btn-fermer-categories').addEventListener('click', fermerGestion);
-$('#dlg-categories').addEventListener('click', (e) => { if (e.target.id === 'dlg-categories') fermerGestion(); });
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#dlg-categories').hidden) fermerGestion(); });
 
 // Questions de Claude : un tap sur un choix suffit.
 document.addEventListener('click', (e) => {
@@ -2264,138 +2179,13 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && e.target.matches('[data-projet-de], [data-groupe-de]')) { e.preventDefault(); e.target.blur(); }
 });
 
-// ---------- glisser-déposer des tâches : changer d'horizon ou d'ordre ----------
-// Souris : on attrape une tâche et on la fait glisser. Téléphone : appui long, puis on glisse.
-// Lâchée sur le titre d'une section (même repliée), elle va en tête de cette section.
-let glisse = null; // { item, el, x0, y0, actif, tactile, minuteur, fantome, repere, cible, recharger, ouvrirMinuteur }
-
-
-document.addEventListener('pointerdown', (e) => {
-  if (BUREAU || glisse || (e.pointerType === 'mouse' && e.button !== 0)) return;
-  const el = e.target.closest('#vue-liste .horizon:not(.a-trier) > .items > .item');
-  if (!el || e.target.closest('button, input, select, textarea, a, label, .details')) return;
-  const item = etat.items.find((i) => i.id === el.dataset.id);
-  if (!item || item.etat === 'a_trier') return;
-  glisse = { item, el, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, actif: false, tactile: e.pointerType !== 'mouse', id: e.pointerId };
-  if (glisse.tactile) glisse.minuteur = setTimeout(() => commencerGlisse(), 420);
+// ---------- glisser-déposer des tâches (glisser.js) : changer d'horizon ou d'ordre ----------
+brancherGlisser({
+  actif: () => !BUREAU,
+  item: (id) => etat.items.find((i) => i.id === id),
+  deposer: (item, cible) => deplacer(item, cible),
+  recharger: () => charger(),
 });
-
-function commencerGlisse() {
-  const g = glisse;
-  if (!g || g.actif) return;
-  g.actif = true;
-  const r = g.el.getBoundingClientRect();
-  g.dx = g.x0 - r.left;
-  g.dy = g.y0 - r.top;
-  g.fantome = g.el.cloneNode(true);
-  g.fantome.classList.add('fantome');
-  g.fantome.style.width = r.width + 'px';
-  document.body.append(g.fantome);
-  g.repere = document.createElement('li');
-  g.repere.className = 'repere';
-  g.el.classList.add('glisse-origine');
-  document.body.classList.add('glisse-en-cours');
-  window.getSelection?.()?.removeAllRanges();
-  if (g.tactile) navigator.vibrate?.(15);
-  bougerGlisse();
-  defilerAuto();
-}
-
-function annulerGlisse() {
-  const g = glisse;
-  if (!g) return;
-  clearTimeout(g.minuteur);
-  clearTimeout(g.ouvrirMinuteur);
-  g.fantome?.remove();
-  g.repere?.remove();
-  g.el.classList.remove('glisse-origine');
-  document.querySelectorAll('.horizon.cible').forEach((d) => d.classList.remove('cible'));
-  document.body.classList.remove('glisse-en-cours');
-  glisse = null;
-  if (g.recharger) charger();
-}
-
-/** Où la tâche tomberait : { horizon, avant (id) | enTete | fin }. Place le repère. */
-function bougerGlisse() {
-  const g = glisse;
-  g.fantome.style.transform = `translate(${g.x - g.dx}px, ${g.y - g.dy}px)`;
-  const sous = document.elementFromPoint(g.x, g.y);
-  const details = sous?.closest('#vue-liste details.horizon[data-section]:not(.a-trier)');
-  document.querySelectorAll('.horizon.cible').forEach((d) => { if (d !== details) d.classList.remove('cible'); });
-  if (!details) { g.repere.remove(); g.cible = null; clearTimeout(g.ouvrirMinuteur); g.surTitre = null; return; }
-  const horizon = details.dataset.section;
-  const ul = details.querySelector(':scope > .items');
-  const surTitre = !!sous.closest('summary') || !details.open || !ul;
-  if (surTitre) {
-    g.repere.remove();
-    details.classList.add('cible');
-    g.cible = { horizon, enTete: true };
-    // Rester un instant sur une section repliée l'ouvre, pour choisir la place exacte.
-    if (!details.open && g.surTitre !== details) {
-      clearTimeout(g.ouvrirMinuteur);
-      g.ouvrirMinuteur = setTimeout(() => { if (glisse === g) { details.open = true; bougerGlisse(); } }, 700);
-    }
-    g.surTitre = details;
-    return;
-  }
-  clearTimeout(g.ouvrirMinuteur);
-  g.surTitre = null;
-  details.classList.remove('cible');
-  const cartes = [...ul.querySelectorAll(':scope > .item')].filter((c) => c !== g.el);
-  const suivante = cartes.find((c) => { const r = c.getBoundingClientRect(); return g.y < r.top + r.height / 2; });
-  if (suivante) {
-    if (g.repere.nextElementSibling !== suivante) ul.insertBefore(g.repere, suivante);
-    g.cible = { horizon, avant: suivante.dataset.id };
-  } else {
-    if (g.repere.parentNode !== ul || g.repere.nextElementSibling) ul.append(g.repere);
-    g.cible = { horizon, fin: true };
-  }
-}
-
-// Près du haut ou du bas de l'écran, la liste défile toute seule.
-function defilerAuto() {
-  const g = glisse;
-  if (!g || !g.actif) return;
-  const haut = ($('.entete')?.getBoundingClientRect().bottom || 0) + 50;
-  const bas = ($('#form-ajout')?.getBoundingClientRect().top || innerHeight) - 50;
-  const v = g.y < haut ? -Math.min(18, (haut - g.y) / 3 + 2) : g.y > bas ? Math.min(18, (g.y - bas) / 3 + 2) : 0;
-  if (v) { scrollBy(0, v); bougerGlisse(); }
-  requestAnimationFrame(defilerAuto);
-}
-
-document.addEventListener('pointermove', (e) => {
-  const g = glisse;
-  if (!g || e.pointerId !== g.id) return;
-  g.x = e.clientX;
-  g.y = e.clientY;
-  if (!g.actif) {
-    const loin = Math.hypot(g.x - g.x0, g.y - g.y0);
-    if (g.tactile ? loin > 10 : loin > 6) {
-      if (g.tactile) annulerGlisse(); // le doigt bouge avant l'appui long : c'est un défilement
-      else commencerGlisse();
-    }
-    return;
-  }
-  bougerGlisse();
-});
-// Une fois l'appui long passé, le doigt fait glisser la tâche au lieu de faire défiler la page.
-document.addEventListener('touchmove', (e) => { if (glisse?.actif) e.preventDefault(); }, { passive: false });
-document.addEventListener('contextmenu', (e) => { if (glisse) e.preventDefault(); });
-document.addEventListener('pointercancel', (e) => { if (glisse && e.pointerId === glisse.id) annulerGlisse(); });
-document.addEventListener('pointerup', (e) => {
-  const g = glisse;
-  if (!g || e.pointerId !== g.id) return;
-  if (!g.actif) { annulerGlisse(); return; }
-  const cible = g.cible;
-  // Le relâchement ne doit pas ouvrir la fiche de la tâche.
-  const bloquer = (ev) => { ev.stopPropagation(); ev.preventDefault(); };
-  document.addEventListener('click', bloquer, { capture: true, once: true });
-  setTimeout(() => document.removeEventListener('click', bloquer, { capture: true }), 50);
-  g.recharger = false;
-  annulerGlisse();
-  if (cible) deplacer(g.item, cible);
-});
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && glisse) annulerGlisse(); });
 
 /** Range la tâche dans l'horizon choisi, à la place choisie, et renumérote l'ordre de cet horizon (1 = en tête). */
 async function deplacer(item, { horizon, avant, enTete }) {
