@@ -1,16 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Bandeau « Aujourd'hui » : fond papier discret + filet foncé à gauche, pour le distinguer des autres rubriques. -->
-<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item>
-        <shape android:shape="rectangle">
-            <solid android:color="@color/fond_aujourdhui" />
-            <corners android:radius="10dp" />
-        </shape>
-    </item>
-    <item android:width="4dp" android:gravity="start" android:top="10dp" android:bottom="10dp" android:left="6dp">
-        <shape android:shape="rectangle">
-            <solid android:color="@color/texte" />
-            <corners android:radius="2dp" />
-        </shape>
-    </item>
-</layer-list>
+<!-- Bandeau « Aujourd'hui » : fond papier discret pour le distinguer des autres rubriques (sans filet à gauche). -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="@color/fond_aujourdhui" />
+    <corners android:radius="10dp" />
+</shape>

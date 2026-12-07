@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- En-tête de la rubrique « Aujourd'hui » : grand titre serif gras sur un fond papier, comme sur PC.
+<!-- En-tête de la rubrique « Aujourd'hui » : grand titre serif (non gras) sur un fond papier, comme sur PC.
      Repliable comme les autres rubriques : toute la ligne bascule. -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
@@ -27,8 +27,7 @@
             android:fontFamily="serif"
             android:maxLines="1"
             android:textColor="@color/texte"
-            android:textSize="23sp"
-            android:textStyle="bold" />
+            android:textSize="23sp" />
 
         <TextView
             android:id="@+id/compte"
