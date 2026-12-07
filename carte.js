@@ -6,7 +6,7 @@
 // Pour retirer l'essai : supprimer carte.html, carte.js, carte.css et le bouton « Carte » d'app.js / index.html.
 import { sb, $, lire, ecrire, toast as toastCommun, journal as journalCommun } from './commun.js?v=2';
 import { echap, aujourdhui, dateDe, ajouterJours, joursJusqua, empiler, planSequence, colonneDeDate, echoInutile, cleProjet, ligneComplete } from './logique.js?v=5';
-import { texteSimple, tempsDeLecture, ouvrirEcrivain, brancherImages, brancherLiens, renommerLiens, creerNoteLiee, fermerEcrivain, cleTitre, liensDe } from './editeur.js?v=4';
+import { texteSimple, tempsDeLecture, ouvrirEcrivain, brancherImages, brancherLiens, renommerLiens, creerNoteLiee, fermerEcrivain, cleTitre, liensDe } from './editeur.js?v=5';
 
 brancherImages(sb);
 // Liens entre notes [[Titre]] : dans l'éditeur, un clic ouvre la note liée (ou la crée).

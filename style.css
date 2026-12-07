@@ -1119,3 +1119,39 @@ body.fiche-seule #contenu { padding-top: 6px; }
 .aujourdhui > summary:hover::after, .sequence-jour > summary:hover::after { color: var(--texte); }
 .aujourdhui:not([open]) { margin-bottom: 0; }
 .sequence-jour > summary > h2 { flex: 1; }
+/* Historique, 2e étape : versions nommées, « Garder cette version », menu ⋯ (renommer, fusionner) */
+.historique-liste li[data-k] { position: relative; display: flex; align-items: flex-start; }
+.historique-liste li[data-k] > .historique-choix { flex: 1; min-width: 0; }
+.historique-menu {
+  flex: none; background: none; border: 0; color: var(--discret); font-size: 16px; line-height: 1;
+  padding: 9px 8px; border-radius: 6px; cursor: pointer; opacity: 0; transition: opacity .15s;
+}
+.historique-liste li:hover .historique-menu, .historique-liste li.choisie .historique-menu, .historique-menu:focus-visible { opacity: 1; }
+@media (hover: none) { .historique-menu { opacity: 1; } }
+.historique-menu:hover { color: var(--texte); background: var(--survol); }
+.historique-menu-liste {
+  position: absolute; right: 6px; top: 36px; z-index: 3; min-width: 220px;
+  background: var(--fond); border: 1px solid var(--ligne); border-radius: 10px; padding: 4px;
+  box-shadow: 0 8px 24px rgba(0,0,0,.12);
+}
+.historique-liste .historique-menu-liste button { flex-direction: row; padding: 8px 10px; font-size: 13px; border-radius: 6px; }
+.historique-date.nommee { font-family: var(--serif); font-size: 14.5px; }
+.historique-bandeau-nom { display: inline-flex; align-items: baseline; gap: 8px; min-width: 0; }
+.historique-renommer { background: none; border: 0; padding: 0; font: inherit; color: var(--texte); cursor: text; border-bottom: 1px dashed transparent; }
+.historique-renommer:hover { border-bottom-color: var(--discret); }
+.historique-bandeau-date { font-size: 12px; }
+.historique-garder { border: 1px solid var(--ligne); background: none; color: var(--texte); border-radius: 999px; padding: 6px 14px; font-size: 13px; cursor: pointer; }
+.historique-garder:hover { border-color: var(--texte); }
+.historique-champ { display: inline-flex; gap: 6px; align-items: center; }
+.historique-champ input { font: inherit; font-size: 13px; padding: 5px 10px; border: 1px solid var(--ligne); border-radius: 999px; background: var(--fond); color: var(--texte); width: 220px; max-width: 46vw; }
+.historique-champ input:focus { outline: none; border-color: var(--texte); }
+.historique-valider { border: 1px solid var(--texte); background: var(--texte); color: var(--fond); border-radius: 999px; padding: 5px 12px; font-size: 13px; cursor: pointer; }
+.historique-annonce {
+  position: absolute; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 4;
+  display: flex; gap: 14px; align-items: center; max-width: calc(100% - 32px);
+  background: var(--texte); color: var(--fond); border-radius: 10px; padding: 10px 14px; font-size: 13px;
+  box-shadow: 0 8px 24px rgba(0,0,0,.18);
+}
+.historique-annonce[hidden] { display: none; }
+.historique-annonce button { background: none; border: 0; color: inherit; font: inherit; font-weight: 600; text-decoration: underline; cursor: pointer; padding: 0; }
+.historique-liste .historique-menu { width: auto; flex-direction: row; align-self: flex-start; padding: 9px 8px; }

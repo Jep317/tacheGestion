@@ -754,7 +754,7 @@ export function ouvrirEcrivain({ id = null, titre, details, enregistrer, fermer:
     quandFerme?.();
   };
   const echappe = (e) => {
-    if (e.target.closest?.('.champ-lien')) return;
+    if (e.target.closest?.('.champ-lien, .historique-champ')) return;
     const h = voile.querySelector('.historique');
     if (h) { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); h.remove(); } return; }
     if (e.key === 'Escape' || (e.key === 'Enter' && (e.ctrlKey || e.metaKey))) { e.preventDefault(); e.stopPropagation(); fermer(); } };
@@ -795,8 +795,10 @@ export function ouvrirEcrivain({ id = null, titre, details, enregistrer, fermer:
 export async function fermerEcrivain() { if (ouvert) await ouvert.fermer(); }
 
 // ---------- historique des versions (façon Notion / Evernote) ----------
-// Les versions sont gardées par la base (table note_versions) : au plus une toutes les 10 minutes
-// d'écriture. Restaurer passe par restaurer_version(), qui garde d'abord l'état actuel.
+// Les versions sont gardées par la base (table note_versions) : une par jour de modification
+// (une session qui passe minuit compte pour une), plus celles gardées à la main (garder_version).
+// Restaurer passe par restaurer_version(), qui garde d'abord l'état actuel. Fusionner masque une
+// version (masquer_version), ce qu'on peut annuler.
 
 function dateVersion(d) {
   const j = new Date(); j.setHours(0, 0, 0, 0);
@@ -847,25 +849,115 @@ async function ouvrirHistorique(voile, noteId, actuel, appliquer) {
     <div class="historique-corps">
       <div class="historique-apercu"><p class="discret">Chargement…</p></div>
       <ol class="historique-liste" aria-label="Versions"></ol>
-    </div>`;
+    </div>
+    <div class="historique-annonce" hidden></div>`;
   voile.appendChild(h);
   const apercu = h.querySelector('.historique-apercu');
   const liste = h.querySelector('.historique-liste');
   const surligner = h.querySelector('.historique-diff input');
+  const annonce = h.querySelector('.historique-annonce');
   h.querySelector('.historique-fermer').addEventListener('click', () => h.remove());
 
-  const { data, error } = await client.from('note_versions').select('id, titre, details, le, raison')
-    .eq('item_id', noteId).order('le', { ascending: false }).limit(60);
-  if (!h.isConnected) return;
-  if (error) { apercu.innerHTML = `<p class="discret">Historique indisponible : ${echap(error.message)}</p>`; return; }
-  // La version actuelle en tête, puis les anciennes, de la plus récente à la plus ancienne.
-  const versions = [{ id: null, titre: actuel.titre, details: actuel.details, le: null }, ...data.map((v) => ({ ...v, le: new Date(v.le) }))];
+  let versions = [];
   let choisie = 0;
+  const nomDe = (v) => (v.id ? (v.nom || dateVersion(v.le)) : 'Version actuelle');
+
+  const charger = async (garderId) => {
+    const { data, error } = await client.from('note_versions').select('id, titre, details, le, raison, nom')
+      .eq('item_id', noteId).is('supprime_le', null).order('le', { ascending: false }).limit(200);
+    if (!h.isConnected) return false;
+    if (error) { apercu.innerHTML = `<p class="discret">Historique indisponible : ${echap(error.message)}</p>`; return false; }
+    // La version actuelle en tête, puis les anciennes, de la plus récente à la plus ancienne.
+    versions = [{ id: null, titre: actuel.titre, details: actuel.details, le: null }, ...data.map((v) => ({ ...v, le: new Date(v.le) }))];
+    const k = garderId === undefined ? -1 : versions.findIndex((v) => v.id === garderId);
+    choisie = k >= 0 ? k : Math.min(choisie, versions.length - 1);
+    dessinerListe();
+    montrer();
+    return true;
+  };
+
+  // Petit message en bas, avec « Annuler » pendant quelques secondes (pas de « Êtes-vous sûr ? »).
+  let minuteurAnnonce = null;
+  const annoncer = (texte, annuler) => {
+    clearTimeout(minuteurAnnonce);
+    annonce.innerHTML = `<span>${echap(texte)}</span>${annuler ? '<button type="button">Annuler</button>' : ''}`;
+    annonce.hidden = false;
+    annonce.querySelector('button')?.addEventListener('click', async () => { annonce.hidden = true; await annuler(); });
+    minuteurAnnonce = setTimeout(() => { annonce.hidden = true; }, 8000);
+  };
+
+  // Champ de nom en place (garder la version actuelle, ou renommer une version).
+  const champNom = (ou, { valeur = '', bouton, quandValide }) => {
+    ou.innerHTML = `<span class="historique-champ"><input type="text" maxlength="80" placeholder="Nom (facultatif)" value="${echap(valeur)}"><button type="button" class="historique-valider">${bouton}</button></span>`;
+    const champ = ou.querySelector('input');
+    const valider = async () => { champ.disabled = true; await quandValide(champ.value.trim()); };
+    ou.querySelector('.historique-valider').addEventListener('click', valider);
+    champ.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); valider(); }
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); montrer(); }
+    });
+    champ.focus(); champ.select();
+  };
+
+  const renommer = (v) => {
+    const ou = apercu.querySelector('.historique-bandeau-nom');
+    if (!ou) return;
+    champNom(ou, { valeur: v.nom || '', bouton: 'OK', quandValide: async (nom) => {
+      const { error } = await client.rpc('renommer_version', { p_version: v.id, p_nom: nom });
+      if (error) { alerte(apercu, 'Impossible de renommer : ' + error.message); montrer(); return; }
+      await charger(v.id);
+    } });
+  };
+
+  // Fusionner : « avec la suivante » = cette version disparaît, ses changements rejoignent la plus récente ;
+  // « avec la précédente » = la plus ancienne disparaît, ses changements sont rattachés à celle-ci.
+  const fusionner = async (k, sens) => {
+    const v = versions[k];
+    const cible = sens === 'suivante' ? v : versions[k + 1];
+    if (!cible?.id) return;
+    const { error } = await client.rpc('masquer_version', { p_version: cible.id, p_masquer: true });
+    if (error) { alerte(apercu, 'Fusion impossible : ' + error.message); return; }
+    // Le nom de la version retirée passe à celle qui reste, si elle n'en a pas.
+    const reste = sens === 'suivante' ? versions[k - 1] : v;
+    const nomRepris = cible.nom && reste?.id && !reste.nom;
+    if (nomRepris) await client.rpc('renommer_version', { p_version: reste.id, p_nom: cible.nom });
+    await charger(reste?.id ?? null);
+    annoncer(`Versions fusionnées (« ${nomDe(cible)} » retirée).`, async () => {
+      if (nomRepris) await client.rpc('renommer_version', { p_version: reste.id, p_nom: '' });
+      await client.rpc('masquer_version', { p_version: cible.id, p_masquer: false });
+      await charger(cible.id);
+    });
+  };
+
+  const fermerMenus = () => liste.querySelectorAll('.historique-menu-liste').forEach((m) => m.remove());
+  const ouvrirMenu = (k, li) => {
+    const deja = li.querySelector('.historique-menu-liste');
+    fermerMenus();
+    if (deja) return;
+    const plusAncienne = versions[k + 1];
+    const m = document.createElement('div');
+    m.className = 'historique-menu-liste';
+    m.setAttribute('role', 'menu');
+    m.innerHTML = `
+      <button type="button" data-action="renommer">Renommer</button>
+      <button type="button" data-action="suivante" title="Cette version disparaît ; ses changements rejoignent la version plus récente">Fusionner avec la suivante</button>
+      ${plusAncienne ? '<button type="button" data-action="precedente" title="La version plus ancienne disparaît ; ses changements sont rattachés à celle-ci">Fusionner avec la précédente</button>' : ''}`;
+    li.appendChild(m);
+    m.addEventListener('click', (e) => {
+      const a = e.target.closest('button')?.dataset.action;
+      if (!a) return;
+      e.stopPropagation();
+      fermerMenus();
+      if (a === 'renommer') { choisie = k; montrer(); renommer(versions[k]); }
+      else fusionner(k, a === 'suivante' ? 'suivante' : 'precedente');
+    });
+  };
 
   const montrer = () => {
     const v = versions[choisie];
+    if (!v) return;
     const avant = versions[choisie + 1];
-    liste.querySelectorAll('li').forEach((li, k) => li.classList.toggle('choisie', k === choisie));
+    liste.querySelectorAll('li[data-k]').forEach((li) => li.classList.toggle('choisie', Number(li.dataset.k) === choisie));
     let corps;
     if (surligner.checked && avant) {
       corps = comparer(avant.details, v.details).map((x) => {
@@ -876,8 +968,12 @@ async function ouvrirHistorique(voile, noteId, actuel, appliquer) {
     const titreChange = surligner.checked && avant && (avant.titre || '') !== (v.titre || '');
     apercu.innerHTML = `
       <div class="historique-bandeau">
-        <span>${v.id ? echap(dateVersion(v.le)) : 'Version actuelle'}</span>
-        ${v.id ? '<button type="button" class="historique-restaurer">Restaurer cette version</button>' : ''}
+        <span class="historique-bandeau-nom">${v.id
+          ? `<button type="button" class="historique-renommer" title="Donner un nom à cette version">${echap(nomDe(v))}</button>${v.nom ? ` <span class="historique-bandeau-date">${echap(dateVersion(v.le))}</span>` : ''}`
+          : 'Version actuelle'}</span>
+        ${v.id
+          ? '<button type="button" class="historique-restaurer">Restaurer cette version</button>'
+          : '<button type="button" class="historique-garder" title="Enregistre tout de suite l\'état actuel comme une version ; la suite part sur une nouvelle version">Garder cette version</button>'}
       </div>
       <article class="article historique-article">
         <h1 class="historique-titre${titreChange ? ' diff-ajout' : ''}">${echap(v.titre || 'Sans titre')}</h1>
@@ -885,6 +981,17 @@ async function ouvrirHistorique(voile, noteId, actuel, appliquer) {
         ${corps || '<p class="discret">(note vide)</p>'}
       </article>`;
     apercu.scrollTop = 0;
+    apercu.querySelector('.historique-renommer')?.addEventListener('click', () => renommer(v));
+    apercu.querySelector('.historique-garder')?.addEventListener('click', (e) => {
+      e.currentTarget.hidden = true;
+      champNom(apercu.querySelector('.historique-bandeau-nom'), { bouton: 'Garder', quandValide: async (nom) => {
+        const { data: id, error } = await client.rpc('garder_version', { p_item: noteId, p_nom: nom || null });
+        if (error) { alerte(apercu, 'Impossible de garder la version : ' + error.message); montrer(); return; }
+        await charger(null);
+        choisie = 0; montrer();
+        annoncer(nom ? `Version « ${nom} » gardée.` : 'Version gardée.', null);
+      } });
+    });
     apercu.querySelector('.historique-restaurer')?.addEventListener('click', async (e) => {
       const b = e.currentTarget;
       b.disabled = true; b.textContent = 'Restauration…';
@@ -896,29 +1003,38 @@ async function ouvrirHistorique(voile, noteId, actuel, appliquer) {
     });
   };
 
-  liste.innerHTML = versions.map((v, k) => {
-    const mots = nombreDeMots(v.details);
-    const avant = versions[k + 1];
-    const ecart = avant ? mots - nombreDeMots(avant.details) : 0;
-    const detail = [`${mots} mot${mots > 1 ? 's' : ''}`];
-    if (avant && ecart) detail.push(`${ecart > 0 ? '+' : '−'}${Math.abs(ecart)}`);
-    if (v.raison === 'restauration') detail.push('avant une restauration');
-    const extrait = texteSimple(v.details).slice(0, 90);
-    return `<li><button type="button" data-k="${k}">
-      <span class="historique-date">${v.id ? echap(dateVersion(v.le)) : 'Version actuelle'}</span>
-      <span class="historique-info">${echap(detail.join(' · '))}</span>
-      ${extrait ? `<span class="historique-extrait">${echap(extrait)}</span>` : ''}
-    </button></li>`;
-  }).join('');
-  if (versions.length === 1) liste.insertAdjacentHTML('beforeend', '<li class="historique-vide">Pas encore d\'ancienne version. Une version est gardée à chaque session d\'écriture (au plus une toutes les 10 minutes).</li>');
+  const dessinerListe = () => {
+    liste.innerHTML = versions.map((v, k) => {
+      const mots = nombreDeMots(v.details);
+      const avant = versions[k + 1];
+      const ecart = avant ? mots - nombreDeMots(avant.details) : 0;
+      const detail = [];
+      if (v.nom) detail.push(dateVersion(v.le));
+      detail.push(`${mots} mot${mots > 1 ? 's' : ''}`);
+      if (avant && ecart) detail.push(`${ecart > 0 ? '+' : '−'}${Math.abs(ecart)}`);
+      if (v.raison === 'restauration') detail.push('avant une restauration');
+      const extrait = texteSimple(v.details).slice(0, 90);
+      return `<li data-k="${k}"><button type="button" class="historique-choix" data-k="${k}">
+        <span class="historique-date${v.nom ? ' nommee' : ''}">${echap(nomDe(v))}</span>
+        <span class="historique-info">${echap(detail.join(' · '))}</span>
+        ${extrait ? `<span class="historique-extrait">${echap(extrait)}</span>` : ''}
+      </button>${v.id ? `<button type="button" class="historique-menu" data-menu="${k}" title="Renommer, fusionner" aria-label="Plus d'actions">⋯</button>` : ''}</li>`;
+    }).join('');
+    if (versions.length === 1) liste.insertAdjacentHTML('beforeend', '<li class="historique-vide">Pas encore d\'ancienne version. Une version est gardée chaque jour où tu modifies la note ; « Garder cette version » en crée une tout de suite.</li>');
+  };
+
   liste.addEventListener('click', (e) => {
-    const b = e.target.closest('button[data-k]');
+    const menu = e.target.closest('button[data-menu]');
+    if (menu) { e.stopPropagation(); ouvrirMenu(Number(menu.dataset.menu), menu.closest('li')); return; }
+    const b = e.target.closest('button.historique-choix');
     if (!b) return;
+    fermerMenus();
     choisie = Number(b.dataset.k);
     montrer();
   });
+  h.addEventListener('click', (e) => { if (!e.target.closest('.historique-menu-liste, [data-menu]')) fermerMenus(); });
   surligner.addEventListener('change', montrer);
-  montrer();
+  await charger();
 }
 
 function alerte(ou, texte) {
