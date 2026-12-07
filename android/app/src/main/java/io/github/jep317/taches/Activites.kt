@@ -211,8 +211,8 @@ class AjoutActivity : Activity() {
         micro.setOnClickListener { if (dictee?.active == true) dictee?.terminer() else dicter() }
         findViewById<Button>(R.id.btn_annuler).setOnClickListener { finish() }
         envoyer.setOnClickListener { envoyer(envoyer) }
-        val completer = findViewById<Button>(R.id.btn_completer)
-        completer.setOnClickListener { completer(completer) }
+        val boutonCompleter = findViewById<Button>(R.id.btn_completer)
+        boutonCompleter.setOnClickListener { completer(boutonCompleter) }
         saisie.setOnEditorActionListener { _, action, _ ->
             if (action == EditorInfo.IME_ACTION_SEND) { envoyer(envoyer); true } else false
         }
@@ -329,7 +329,6 @@ class AjoutActivity : Activity() {
             }
         }
     }
-}
 
     /** « Compléter » : créé déjà rangé, puis l'appli s'ouvre sur sa fiche (tâche) ou son écriture (note). */
     private fun completer(bouton: Button) {
