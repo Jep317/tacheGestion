@@ -1,0 +1,26 @@
+{
+ "_": "Cas communs « Compléter » : ligneComplete (logique.js) et Supabase.ligneComplete (Android) doivent donner la même chose.",
+ "cas": [
+  {
+   "texte": "Appeler le garage",
+   "type": null,
+   "titre": "Appeler le garage",
+   "details": null,
+   "horizon": "maintenant"
+  },
+  {
+   "texte": "  Idée spectacle\nune scène avec trois chaises\n\net un chapeau  ",
+   "type": "note",
+   "titre": "Idée spectacle",
+   "details": "une scène avec trois chaises\n\net un chapeau",
+   "horizon": null
+  },
+  {
+   "texte": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "type": "tache",
+   "titre": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…",
+   "details": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "horizon": "maintenant"
+  }
+ ]
+}

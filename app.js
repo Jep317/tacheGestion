@@ -10,7 +10,7 @@ import { brancherSujets } from './sujets.js?v=2';
 import { brancherCourses } from './courses.js?v=1';
 import { brancherCategories } from './categories.js?v=1';
 import { brancherGlisser, glisseEnCours, rechargerApres } from './glisser.js?v=1';
-import { echap, aujourdhui, dateDe, ajouterJours, heureCourte, texteRecurrence, RANGS_HORIZON, horizonSelonEcheance, calculerDeplacement, echoInutile, cleProjet } from './logique.js?v=4';
+import { echap, aujourdhui, dateDe, ajouterJours, heureCourte, texteRecurrence, RANGS_HORIZON, horizonSelonEcheance, calculerDeplacement, echoInutile, cleProjet, ligneComplete } from './logique.js?v=5';
 import { rendreMarkdown, texteSimple, tempsDeLecture, ouvrirEcrivain, brancherImages, brancherLiens, retroliens, renommerLiens, creerNoteLiee, fermerEcrivain, cleTitre, liensDe } from './editeur.js?v=4';
 
 brancherImages(sb);
@@ -216,6 +216,7 @@ async function charger(parties = null) {
   if (!$('#dlg-revue').hidden) afficherRevue();
   if (revueDemandee) { revueDemandee = false; if (etat.propositions.length) ouvrirRevue(); }
   if (itemDemande) montrerItem(itemDemande);
+  if (completerDemande && trouver(completerDemande)) { const id = completerDemande; completerDemande = null; ouvrirComplet(id); }
   ouvrirFenetreEcriture();
 }
 
@@ -231,6 +232,26 @@ async function ajouter(texte, source, type) {
   toast(type === 'note' ? 'Note ajoutée. Claude la rangera.' : 'Ajouté. Claude le rangera.');
   charger();
   return true;
+}
+
+/** « Compléter » : créé déjà rangé, puis ouvert en entier (fiche d'une tâche, écriture plein écran d'une note).
+ *  Journalisé au nom de Jérémie : le tri de Claude passe et complète seulement ce qui manque. */
+async function completer(texte, source, type = 'tache') {
+  const ligne = ligneComplete(texte, type, source);
+  if (!ligne.titre) return false;
+  const { data, error } = await sb.from('items').insert(ligne).select('id').single();
+  if (error) { toast('Ajout impossible : ' + error.message); return false; }
+  await journal(data.id, 'cree', null, { ...ligne, complete: true }, 'jeremie');
+  await charger();
+  ouvrirComplet(data.id);
+  return true;
+}
+function ouvrirComplet(id) {
+  const item = trouver(id);
+  if (!item) return;
+  if (TYPES_NOTES.includes(item.type)) { ecrireNote(item); return; }
+  etat.reglages.add(id); // catégorie, échéance, rappels… visibles tout de suite
+  montrerItem(id);
 }
 
 async function changerEtat(item, nouvelEtat, { recharger = true } = {}) {
@@ -1572,14 +1593,20 @@ let sourceSaisie = 'app';
 function ajusterHauteur() { saisie.style.height = 'auto'; saisie.style.height = saisie.scrollHeight + 'px'; }
 saisie.addEventListener('input', () => { ajusterHauteur(); afficherSuggestions(); });
 saisie.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && etat.vue !== 'courses') { e.preventDefault(); envoyerSaisie(true); return; }
   if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('#form-ajout').requestSubmit(); }
 });
-$('#form-ajout').addEventListener('submit', async (e) => {
-  e.preventDefault();
+$('#form-ajout').addEventListener('submit', (e) => { e.preventDefault(); envoyerSaisie(false); });
+$('#btn-completer').addEventListener('click', () => envoyerSaisie(true));
+let envoiEnCours = false;
+async function envoyerSaisie(complet) {
+  if (envoiEnCours) return;
+  envoiEnCours = true;
   arreterDictee();
-  const ok = etat.vue === 'courses'
-    ? await ajouterArticles(saisie.value, sourceSaisie === 'vocal')
-    : await ajouter(saisie.value, sourceSaisie, etat.vue === 'notes' ? 'note' : undefined);
+  const type = etat.vue === 'notes' ? 'note' : undefined;
+  const ok = await (etat.vue === 'courses'
+    ? ajouterArticles(saisie.value, sourceSaisie === 'vocal')
+    : complet ? completer(saisie.value, sourceSaisie, type) : ajouter(saisie.value, sourceSaisie, type)).finally(() => { envoiEnCours = false; });
   if (ok) {
     saisie.value = '';
     sourceSaisie = 'app';
@@ -1587,7 +1614,7 @@ $('#form-ajout').addEventListener('submit', async (e) => {
     afficherSuggestions();
     if (etat.vue === 'courses') saisie.focus();
   }
-});
+}
 // Suggestion touchée : ajoutée tout de suite.
 $('#suggestions').addEventListener('click', async (e) => {
   const b = e.target.closest('[data-article]');
@@ -1609,6 +1636,8 @@ function arreterDictee() { dictee.arreter(); }
 
 // ?item=<id> (bouton « Échéance, répéter… » de l'appli Android) : ouvre directement le détail de la tâche.
 let itemDemande = new URLSearchParams(location.search).get('item');
+// ?completer=<id> (bouton « Compléter » de l'appli Android) : la fiche ou l'écriture de l'élément qu'on vient de créer.
+let completerDemande = new URLSearchParams(location.search).get('completer');
 function montrerItem(id) {
   const item = etat.items.find((i) => i.id === id);
   if (!item) return;
@@ -1627,7 +1656,7 @@ function actionsDeLancement() {
   if (p.has('vocal')) demarrerDictee();
   if (p.has('categories')) ouvrirGestion();
   if (p.has('revue')) revueDemandee = true; // ouverte dès que les propositions sont chargées
-  if (p.has('courses') || p.has('notes') || p.has('ajout') || p.has('vocal') || p.has('categories') || p.has('revue') || p.has('item')) history.replaceState(null, '', location.pathname + (BUREAU ? '?bureau=1' : ''));
+  if (p.has('courses') || p.has('notes') || p.has('ajout') || p.has('vocal') || p.has('categories') || p.has('revue') || p.has('item') || p.has('completer')) history.replaceState(null, '', location.pathname + (BUREAU ? '?bureau=1' : ''));
 }
 
 if ('serviceWorker' in navigator) {

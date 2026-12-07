@@ -4,8 +4,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   echap, aujourdhui, isoJour, dateDe, jourSemaine, ajouterJours, joursJusqua, heureCourte, minutesDe,
-  horizonSelonEcheance, texteRecurrence, premiereDate, respecte, calculerDeplacement, empiler, planSequence, colonneDeDate, cleProjet, quandRappel,
+  horizonSelonEcheance, texteRecurrence, premiereDate, respecte, calculerDeplacement, empiler, planSequence, colonneDeDate, cleProjet, quandRappel, ligneComplete,
 } from '../logique.js';
+import { readFileSync } from 'node:fs';
 
 test('echap neutralise le HTML', () => {
   assert.equal(echap('<b a="1">\'&'), '&lt;b a=&quot;1&quot;&gt;&#39;&amp;');
@@ -218,4 +219,17 @@ test('quandRappel : relatif à l\'échéance (heure de Paris) ou absolu depuis m
   assert.equal(quandRappel('libre', {}, maintenant, ''), null);
   assert.equal(quandRappel('libre', {}, maintenant, '2026-12-08T07:45').quand, new Date('2026-12-08T07:45:00+01:00').toISOString());
   assert.equal(quandRappel('dans1h', {}, maintenant).relatif_min, undefined);
+});
+
+test('ligneComplete : créé déjà rangé, 1re ligne en titre (cas communs avec Android)', () => {
+  const { cas } = JSON.parse(readFileSync(new URL('./cas-communs/completer.json', import.meta.url), 'utf8'));
+  for (const c of cas) {
+    const l = ligneComplete(c.texte, c.type || undefined, 'app', '2026-12-07T18:00:00Z');
+    assert.equal(l.titre, c.titre);
+    assert.equal(l.details, c.details);
+    assert.equal(l.horizon, c.horizon || undefined);
+    assert.equal(l.etat, 'a_faire');
+    assert.equal(l.trie_le, '2026-12-07T18:00:00Z');
+    assert.equal(l.texte_brut, c.texte.trim());
+  }
 });

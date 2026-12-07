@@ -5,7 +5,7 @@
 //   une ligne par catégorie. Glisser une tâche change son horizon ou sa catégorie.
 // Pour retirer l'essai : supprimer carte.html, carte.js, carte.css et le bouton « Carte » d'app.js / index.html.
 import { sb, $, lire, ecrire, toast as toastCommun, journal as journalCommun } from './commun.js?v=2';
-import { echap, aujourdhui, dateDe, ajouterJours, joursJusqua, empiler, planSequence, colonneDeDate, echoInutile, cleProjet } from './logique.js?v=4';
+import { echap, aujourdhui, dateDe, ajouterJours, joursJusqua, empiler, planSequence, colonneDeDate, echoInutile, cleProjet, ligneComplete } from './logique.js?v=5';
 import { texteSimple, tempsDeLecture, ouvrirEcrivain, brancherImages, brancherLiens, renommerLiens, creerNoteLiee, fermerEcrivain, cleTitre, liensDe } from './editeur.js?v=4';
 
 brancherImages(sb);
@@ -1830,26 +1830,31 @@ document.addEventListener('click', (e) => {
   if (e.target.closest('[data-fermer-ajout]')) fermerAjoutTache();
 }, true);
 $('#nouvelle-tache').addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); fermerAjoutTache(); } });
-$('#nouvelle-tache').addEventListener('submit', async (e) => {
-  e.preventDefault();
-  const texte = e.target.texte.value.trim();
+$('#nouvelle-tache').addEventListener('submit', (e) => { e.preventDefault(); creerTache(false); });
+$('#nouvelle-tache').addEventListener('click', (e) => { if (e.target.closest('[data-completer-tache]')) creerTache(true); });
+$('#nouvelle-tache').texte.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); creerTache(true); }
+});
+/** Ajouter : à trier (Claude la range) ou rangée dans la case choisie. Compléter : créée rangée, sa fiche s'ouvre. */
+async function creerTache(complet) {
+  const texte = $('#nouvelle-tache').texte.value.trim();
   if (!texte || !ajoutTache) return;
   const { col, cat } = ajoutTache;
-  const ligne = { texte_brut: texte, type: 'tache', source: 'app' };
+  const ligne = complet ? ligneComplete(texte, 'tache', 'app') : { texte_brut: texte, type: 'tache', source: 'app' };
   if (col) {
     // Rangée tout de suite : titre, catégorie et horizon de la case (« Aujourd'hui » : échéance aujourd'hui).
-    Object.assign(ligne, { titre: texte, etat: 'a_faire', categorie_id: cat || null, horizon: HORIZON_DE_COLONNE[col] });
+    Object.assign(ligne, { titre: ligne.titre || texte, etat: 'a_faire', categorie_id: cat || null, horizon: HORIZON_DE_COLONNE[col] });
     if (col === 'auj') ligne.echeance = aujourdhui();
   }
+  ajoutTache = null; // évite un double envoi
   const { data, error } = await sb.from('items').insert(ligne).select('id').single();
-  if (error) { toast('Ajout impossible : ' + error.message); return; }
-  await journal(data.id, 'cree', null, ligne);
+  if (error) { ajoutTache = { col, cat }; toast('Ajout impossible : ' + error.message); return; }
+  await journal(data.id, 'cree', null, complet ? { ...ligne, complete: true } : ligne);
   fermerAjoutTache();
-  toast(col ? 'Tâche ajoutée.' : 'Tâche ajoutée. Claude la rangera.');
+  toast(complet || col ? 'Tâche ajoutée.' : 'Tâche ajoutée. Claude la rangera.');
   await charger();
-  // Rangée : sa fiche s'ouvre à droite pour régler le reste (échéance, rappel, sous-tâches…).
-  if (col && trouver(data.id)) montrerApercu(trouver(data.id));
-});
+  if (complet && trouver(data.id)) montrerApercu(trouver(data.id));
+}
 
 async function terminer(item) {
   if (sousTachesDe(item.id).length) { toast('Elle a encore des sous-tâches : coche-les d\'abord.'); return; }

@@ -1,7 +1,7 @@
 // Sujets (colonne items.projet) : Claude les crée en rangeant ; ici Jérémie peut les corriger
 // (changer le sujet d'un élément, renommer, fusionner, supprimer) depuis la fenêtre « Sujets ».
 import { sb, $, ecrire, toast, journalPlusieurs } from './commun.js?v=2';
-import { echap, cleProjet } from './logique.js?v=4';
+import { echap, cleProjet } from './logique.js?v=5';
 
 /** `etat` = état de l'appli (items, projet choisi) ; `estNote(i)` ; `recharger()` relit la liste. */
 export function brancherSujets({ etat, estNote, recharger }) {

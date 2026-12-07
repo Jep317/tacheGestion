@@ -89,3 +89,23 @@ class SupabaseTest {
         assertTrue(c.categories.isEmpty())
     }
 }
+
+class CompleterTest {
+    @Test
+    fun casCommunsAvecLAppliWeb() {
+        // Mêmes cas que ligneComplete dans tests/logique.test.mjs.
+        val f = listOf("../../tests/cas-communs/completer.json", "../tests/cas-communs/completer.json", "tests/cas-communs/completer.json")
+            .map { java.io.File(it) }.first { it.exists() }
+        val cas = org.json.JSONObject(f.readText()).getJSONArray("cas")
+        for (n in 0 until cas.length()) {
+            val c = cas.getJSONObject(n)
+            val type = if (c.isNull("type")) null else c.getString("type")
+            val l = Supabase.ligneComplete(c.getString("texte"), type, "widget", "2026-12-07T18:00:00Z")
+            org.junit.Assert.assertEquals(c.getString("titre"), l.getString("titre"))
+            org.junit.Assert.assertEquals(if (c.isNull("details")) null else c.getString("details"), if (l.isNull("details")) null else l.getString("details"))
+            org.junit.Assert.assertEquals(if (c.isNull("horizon")) null else c.getString("horizon"), l.optString("horizon").ifEmpty { null })
+            org.junit.Assert.assertEquals("a_faire", l.getString("etat"))
+            org.junit.Assert.assertEquals(c.getString("texte").trim(), l.getString("texte_brut"))
+        }
+    }
+}

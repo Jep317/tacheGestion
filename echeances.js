@@ -1,7 +1,7 @@
 // Échéance, répétition et rappels d'un élément : le bloc « Planifier » de la fiche, ses réglages,
 // et l'étiquette de date dans la liste. Le calcul des dates est dans logique.js (testé).
 import { sb, toast, journal } from './commun.js?v=2';
-import { echap, aujourdhui, isoJour, dateDe, jourSemaine, ajouterJours, heureCourte, minutesDe, UNITES, texteRecurrence, premiereDate, respecte, quandRappel } from './logique.js?v=4';
+import { echap, aujourdhui, isoJour, dateDe, jourSemaine, ajouterJours, heureCourte, minutesDe, UNITES, texteRecurrence, premiereDate, respecte, quandRappel } from './logique.js?v=5';
 
 const JOURS = ['L', 'M', 'M', 'J', 'V', 'S', 'D']; // 1 = lundi … 7 = dimanche (comme la base)
 const NOMS_JOURS = ['lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi', 'dimanche'];
