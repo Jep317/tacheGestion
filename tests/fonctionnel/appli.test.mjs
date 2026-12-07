@@ -47,7 +47,8 @@ const ITEMS = [
 ];
 
 /** Ouvre l'appli avec une session simulée ; renvoie la page et la liste des écritures envoyées à « Supabase ». */
-async function ouvrir({ connecte = true, userAgent, liste: autre = {} } = {}) {
+async function ouvrir({ connecte = true, userAgent, liste: autre = {}, retenir = false } = {}) {
+  const crees = []; // retenir : les éléments créés reviennent dans la liste (comme la vraie base)
   const contexte = await navigateur.newContext({ locale: 'fr-FR', timezoneId: 'Europe/Paris', serviceWorkers: 'block', ...(userAgent ? { userAgent } : {}) });
   const ecritures = [];
   const erreurs = [];
@@ -65,12 +66,15 @@ async function ouvrir({ connecte = true, userAgent, liste: autre = {} } = {}) {
     const url = new URL(req.url());
     const table = url.pathname.split('/rest/v1/')[1];
     if (table === 'rpc/liste_affichage') {
-      const liste = { jour: AUJ, items: ITEMS, courses: null, hors_liste: [], categories: [{ id: 'c1', nom: 'Maison', ordre: 1 }], checklist: [], sequences: [], ...autre };
+      const liste = { jour: AUJ, items: [...ITEMS, ...crees], courses: null, hors_liste: [], categories: [{ id: 'c1', nom: 'Maison', ordre: 1 }], checklist: [], sequences: [], ...autre };
       return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(liste) });
     }
     if (req.method() !== 'GET') {
       ecritures.push({ methode: req.method(), table, corps: req.postDataJSON?.() ?? null, filtre: url.search });
-      return route.fulfill({ status: 201, contentType: 'application/json', body: JSON.stringify(req.method() === 'POST' ? [{ id: '00000000-0000-0000-0000-0000000000ff' }] : []) });
+      if (retenir && table.startsWith('items') && req.method() === 'POST') crees.push(base({ ...req.postDataJSON(), id: '00000000-0000-0000-0000-0000000000ff' }));
+      const un = (req.headers().accept || '').includes('vnd.pgrst.object'); // .single() : un objet, pas un tableau
+      const cree = { id: '00000000-0000-0000-0000-0000000000ff' };
+      return route.fulfill({ status: 201, contentType: 'application/json', body: JSON.stringify(req.method() === 'POST' ? (un ? cree : [cree]) : []) });
     }
     let corps = [];
     const objet = (req.headers().accept || '').includes('vnd.pgrst.object');
@@ -277,5 +281,70 @@ test('dans un navigateur ordinaire : pas de boutons du panneau', { skip: !chromi
   const { page, fermer } = await ouvrir();
   await page.locator('#vue-liste').getByText('Appeler le garage').waitFor();
   assert.equal(await page.locator('.btn-masquer').count(), 0);
+  await fermer();
+});
+
+test('« Compléter » une tâche : créée rangée, sa fiche s\'ouvre avec les réglages', { skip: !chromium && 'playwright absent' }, async () => {
+  const { page, ecritures, erreurs, fermer } = await ouvrir({ retenir: true });
+  await page.locator('#vue-liste').getByText('Appeler le garage').waitFor();
+  await page.locator('#saisie').fill('Réparer le portail\nla charnière du bas');
+  await page.locator('#btn-completer').click();
+  const fiche = page.locator('#vue-liste li.item.ouvert', { hasText: 'Réparer le portail' });
+  await fiche.waitFor();
+  await fiche.locator('select[data-categorie-de]').waitFor();
+  const ajout = ecritures.find((e) => e.table.startsWith('items') && e.methode === 'POST');
+  assert.equal(ajout.corps.titre, 'Réparer le portail');
+  assert.equal(ajout.corps.details, 'la charnière du bas');
+  assert.equal(ajout.corps.etat, 'a_faire');
+  assert.equal(ajout.corps.horizon, 'maintenant');
+  assert.ok(ajout.corps.trie_le);
+  const j = ecritures.find((e) => e.table === 'journal');
+  assert.equal(j.corps.par, 'jeremie');
+  assert.equal(j.corps.apres.complete, true);
+  assert.equal(await page.locator('#saisie').inputValue(), '');
+  assert.deepEqual(erreurs, []);
+  await fermer();
+});
+
+test('« Compléter » une note (Ctrl + Entrée) : l\'écriture plein écran s\'ouvre', { skip: !chromium && 'playwright absent' }, async () => {
+  const { page, ecritures, erreurs, fermer } = await ouvrir({ retenir: true });
+  await page.locator('#vue-liste').getByText('Appeler le garage').waitFor();
+  await page.locator('[data-vue="notes"]').click();
+  await page.locator('#saisie').fill('Idée de spectacle');
+  await page.locator('#saisie').press('Control+Enter');
+  await page.locator('.ecrivain').waitFor();
+  const ajout = ecritures.find((e) => e.table.startsWith('items') && e.methode === 'POST');
+  assert.equal(ajout.corps.type, 'note');
+  assert.equal(ajout.corps.titre, 'Idée de spectacle');
+  assert.equal(ajout.corps.etat, 'a_faire');
+  assert.equal(ajout.corps.horizon, undefined);
+  assert.deepEqual(erreurs, []);
+  await fermer();
+});
+
+test('« Compléter » est caché dans la liste de courses', { skip: !chromium && 'playwright absent' }, async () => {
+  const { page, fermer } = await ouvrir();
+  await page.locator('#vue-liste').getByText('Appeler le garage').waitFor();
+  assert.equal(await page.locator('#btn-completer').isVisible(), true);
+  await page.locator('[data-vue="courses"]').click();
+  assert.equal(await page.locator('#btn-completer').isVisible(), false);
+  await fermer();
+});
+
+test('Carte : « ＋ Tâche » puis « Compléter » crée la tâche rangée et ouvre sa fiche', { skip: !chromium && 'playwright absent' }, async () => {
+  const { page, ecritures, erreurs, fermer } = await ouvrir({ retenir: true });
+  await page.goto(adresse + 'carte.html');
+  await page.getByText('Exercice impro').first().waitFor();
+  await page.locator('[data-mode="taches"]').click();
+  await page.locator('#btn-nouvelle-tache').click();
+  await page.locator('#nouvelle-tache input[name="texte"]').fill('Tailler la haie');
+  await page.locator('#nouvelle-tache [data-completer-tache]').click();
+  await page.locator('#apercu:not([hidden])').waitFor();
+  const ajout = ecritures.find((e) => e.table.startsWith('items') && e.methode === 'POST');
+  assert.equal(ajout.corps.titre, 'Tailler la haie');
+  assert.equal(ajout.corps.etat, 'a_faire');
+  assert.equal(ajout.corps.horizon, 'maintenant');
+  assert.equal(await page.locator('#nouvelle-tache').isHidden(), true);
+  assert.deepEqual(erreurs, []);
   await fermer();
 });

@@ -248,3 +248,18 @@ export function joindre(a, b) {
   if (!a) return b.charAt(0).toUpperCase() + b.slice(1);
   return a + (/[.!?…]$/.test(a) ? ' ' : '. ') + b.charAt(0).toUpperCase() + b.slice(1);
 }
+
+/** « Compléter » à la saisie : l'élément est créé déjà rangé (1re ligne = titre, la suite = texte), pour s'ouvrir
+ *  tout de suite en entier. Une tâche arrive dans « Maintenant ». Claude ne fait ensuite que compléter ce qui
+ *  manque (catégorie, sujet d'une note), sans renommer ni réécrire. */
+export function ligneComplete(texte, type = 'tache', source = 'app', maintenant = new Date().toISOString()) {
+  texte = String(texte || '').trim();
+  const lignes = texte.split('\n');
+  const premiere = lignes[0].trim();
+  const long = premiere.length > 120;
+  const titre = long ? premiere.slice(0, 117).trimEnd() + '…' : premiere;
+  const details = long ? texte : lignes.slice(1).join('\n').trim() || null;
+  const ligne = { texte_brut: texte, titre, details, type, source, etat: 'a_faire', trie_le: maintenant };
+  if (type === 'tache' || type === 'course') ligne.horizon = 'maintenant';
+  return ligne;
+}

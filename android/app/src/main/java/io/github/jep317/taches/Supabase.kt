@@ -285,6 +285,32 @@ object Supabase {
         journal(j, id, "cree", null, ligne())
     }
 
+    /** « Compléter » : comme ligneComplete de logique.js (appli web). 1re ligne = titre, la suite = texte,
+     *  créé déjà rangé (une tâche dans « Maintenant ») ; Claude complète seulement ce qui manque. */
+    fun ligneComplete(texte: String, type: String?, source: String, maintenant: String = java.time.Instant.now().toString()): JSONObject {
+        val t = texte.trim()
+        val premiere = t.lineSequence().first().trim()
+        val long = premiere.length > 120
+        val titre = if (long) premiere.take(117).trimEnd() + "…" else premiere
+        val reste = t.lineSequence().drop(1).joinToString("\n").trim()
+        val details: Any = if (long) t else reste.ifEmpty { JSONObject.NULL }
+        val genre = type ?: "tache"
+        return JSONObject().put("texte_brut", t).put("titre", titre).put("details", details).put("type", genre)
+            .put("source", source).put("etat", "a_faire").put("trie_le", maintenant)
+            .apply { if (genre == "tache" || genre == "course") put("horizon", "maintenant") }
+    }
+
+    /** Crée l'élément « complété » et rend son id, pour ouvrir aussitôt sa fiche ou son écriture. */
+    fun ajouterComplet(ctx: Context, texte: String, source: String, type: String? = null): String {
+        val j = jeton(ctx)
+        val ligne = ligneComplete(texte, type, source)
+        val rep = JSONArray(requete("POST", "/rest/v1/items?select=id", ligne.toString(), j, "return=representation"))
+        if (rep.length() == 0) throw ErreurApi(403, "Ajout refusé (compte non autorisé ?)")
+        val id = rep.getJSONObject(0).getString("id")
+        journal(j, id, "cree", null, JSONObject(ligne.toString()).put("complete", true), "jeremie")
+        return id
+    }
+
     fun changerEtat(ctx: Context, id: String, ancienEtat: String, nouvelEtat: String, action: String? = null, par: String = "appli") {
         val j = jeton(ctx)
         val maj = JSONObject().put("etat", nouvelEtat)

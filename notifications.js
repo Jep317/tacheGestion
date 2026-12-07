@@ -1,7 +1,7 @@
 // Notifications des rappels sur l'ordinateur (panneau Windows ou navigateur ouvert).
 // Sur le téléphone, c'est l'appli Android qui notifie : la page web ne le fait pas, pour éviter les doublons.
 import { lire, ecrire } from './commun.js?v=2';
-import { rappelsAProgrammer } from './logique.js?v=4';
+import { rappelsAProgrammer } from './logique.js?v=5';
 
 const ICI = typeof window !== 'undefined' && 'Notification' in window && !/Android|iPhone|iPad/i.test(navigator.userAgent);
 let minuteurs = [];

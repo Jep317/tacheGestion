@@ -211,6 +211,8 @@ class AjoutActivity : Activity() {
         micro.setOnClickListener { if (dictee?.active == true) dictee?.terminer() else dicter() }
         findViewById<Button>(R.id.btn_annuler).setOnClickListener { finish() }
         envoyer.setOnClickListener { envoyer(envoyer) }
+        val boutonCompleter = findViewById<Button>(R.id.btn_completer)
+        boutonCompleter.setOnClickListener { completer(boutonCompleter) }
         saisie.setOnEditorActionListener { _, action, _ ->
             if (action == EditorInfo.IME_ACTION_SEND) { envoyer(envoyer); true } else false
         }
@@ -267,7 +269,7 @@ class AjoutActivity : Activity() {
             statut.text = erreur
         } else if (saisie.text.isNotBlank()) {
             statut.visibility = View.VISIBLE
-            statut.text = "Relis si tu veux, puis « Ajouter ». Claude découpera en tâches et notes."
+            statut.text = "Relis si tu veux, puis « Ajouter » (Claude découpera en tâches et notes) ou « Compléter » (ouvrir tout de suite en entier)."
         } else {
             statut.visibility = View.GONE
         }
@@ -324,6 +326,26 @@ class AjoutActivity : Activity() {
             } else {
                 bouton.isEnabled = true
                 Toast.makeText(this, "Ajout impossible : " + (erreur.message ?: "erreur"), Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    /** « Compléter » : créé déjà rangé, puis l'appli s'ouvre sur sa fiche (tâche) ou son écriture (note). */
+    private fun completer(bouton: Button) {
+        dictee?.terminer()
+        val texte = saisie.text.toString().trim()
+        if (texte.isEmpty()) return
+        bouton.isEnabled = false
+        val type = intent.getStringExtra(TYPE)
+        var id: String? = null
+        enFond({ id = Supabase.ajouterComplet(this, texte, source, type) }) { erreur ->
+            if (erreur == null && id != null) {
+                WidgetTaches.actualiser(this)
+                ouvrirAppliWeb(this, "?completer=" + Uri.encode(id))
+                finish()
+            } else {
+                bouton.isEnabled = true
+                Toast.makeText(this, "Ajout impossible : " + (erreur?.message ?: "erreur"), Toast.LENGTH_LONG).show()
             }
         }
     }

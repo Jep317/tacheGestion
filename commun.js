@@ -3,7 +3,7 @@
 // (La logique pure, sans navigateur, est dans logique.js.)
 import { createClient } from './vendor/supabase-js-2.45.4.js';
 import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
-import { echap } from './logique.js?v=4';
+import { echap } from './logique.js?v=5';
 
 export const sb = createClient(SUPABASE_URL, SUPABASE_KEY);
 export const $ = (s) => document.querySelector(s);

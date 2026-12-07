@@ -349,6 +349,19 @@ select { font: inherit; font-size: 14px; color: var(--texte); background: var(--
   padding: 0;
   color: var(--discret);
 }
+/* « Compléter » : créer et ouvrir tout de suite la fiche (tâche) ou l'écriture (note). */
+.ajout .completer {
+  flex: none;
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--ligne);
+  border-radius: 16px;
+  background: none;
+  color: var(--discret);
+  font-size: 13px;
+}
+.ajout .completer:hover { color: var(--encre); border-color: var(--encre); }
+body.vue-courses .ajout .completer { display: none; }
 .rond.principal { border: 0; background: var(--encre); color: var(--encre-texte); font-size: 14px; }
 #btn-micro.ecoute {
   background: var(--alerte);

@@ -1,7 +1,7 @@
 // Dictée longue dans un champ (reconnaissance vocale du navigateur, en français).
 // Le navigateur coupe la reconnaissance à chaque pause ; on la relance tant que Jérémie n'a pas retouché le micro
 // (ou envoyé), et on met les morceaux bout à bout (joindre, dans logique.js).
-import { joindre } from './logique.js?v=4';
+import { joindre } from './logique.js?v=5';
 
 const Reconnaissance = typeof window !== 'undefined' && (window.SpeechRecognition || window.webkitSpeechRecognition);
 const SILENCE_MAX = 3 * 60 * 1000; // arrêt tout seul après 3 minutes sans un mot

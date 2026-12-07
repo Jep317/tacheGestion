@@ -452,7 +452,7 @@ body.lien-en-cours, body.lien-en-cours * { cursor: crosshair !important; }
 @media (hover: none) { .ajout-tache { opacity: .55; } }
 .nouvelle-tache {
   position: fixed; top: 64px; left: 50%; transform: translateX(-50%); z-index: 40; width: min(560px, calc(100% - 24px));
-  display: grid; grid-template-columns: 1fr auto auto; gap: 8px; align-items: center;
+  display: grid; grid-template-columns: 1fr auto auto auto; gap: 8px; align-items: center;
   background: var(--fond); border: 1px solid var(--ligne); border-radius: 14px; padding: 10px 10px 12px 14px;
   box-shadow: 0 12px 36px rgba(0, 0, 0, .14);
 }
@@ -460,3 +460,5 @@ body.lien-en-cours, body.lien-en-cours * { cursor: crosshair !important; }
 .nouvelle-tache .ou { grid-column: 1 / -1; margin: 0; font-size: 12.5px; color: var(--discret); }
 .nouvelle-tache input { font: 16px var(--ui); padding: 9px 12px; border: 1px solid var(--ligne); border-radius: 10px; background: var(--fond); color: var(--texte); min-width: 0; }
 .nouvelle-tache .fermer-apercu { position: static; }
+.nouvelle-tache .completer { font: 13px var(--ui); height: 34px; padding: 0 12px; border: 1px solid var(--ligne); border-radius: 17px; background: none; color: var(--discret); cursor: pointer; }
+.nouvelle-tache .completer:hover { color: var(--texte); border-color: var(--texte); }
