@@ -239,6 +239,10 @@ class ServiceListe : RemoteViewsService() {
 /** Construit les lignes de la liste du widget. Appelée sur un fil de fond : le réseau y est permis. */
 class Fabrique(private val ctx: Context, private val widgetId: Int) : RemoteViewsService.RemoteViewsFactory {
 
+    companion object {
+        const val TYPES_DE_LIGNES = 8
+    }
+
     private sealed class Ligne {
         /** [cle] non nulle : en-tête repliable (rubrique de tâches, sujet ou groupe de notes), [ouvert] = déplié. */
         class Entete(val nom: String, val compte: Int, val cle: String? = null, val ouvert: Boolean = true, val groupe: Boolean = false) : Ligne()
@@ -256,7 +260,12 @@ class Fabrique(private val ctx: Context, private val widgetId: Int) : RemoteView
     override fun onCreate() {}
     override fun onDestroy() {}
     override fun getCount() = lignes.size
-    override fun getViewTypeCount() = 4
+    /**
+     * Nombre de mises en page différentes des lignes (ligne_tache, ligne_note, ligne_info, ligne_entete, ligne_sujet,
+     * ligne_groupe, ligne_aujourdhui), plus une de marge. S'il est trop petit, Android n'affiche jamais les lignes
+     * en trop : elles restent bloquées sur « Chargement… ». À augmenter à chaque nouvelle mise en page (testé).
+     */
+    override fun getViewTypeCount() = TYPES_DE_LIGNES
     override fun getItemId(position: Int) = position.toLong()
     override fun hasStableIds() = false
     override fun getLoadingView(): RemoteViews? = null
