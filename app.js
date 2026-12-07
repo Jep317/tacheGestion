@@ -11,7 +11,7 @@ import { brancherCourses } from './courses.js?v=1';
 import { brancherCategories } from './categories.js?v=1';
 import { brancherGlisser, glisseEnCours, rechargerApres } from './glisser.js?v=1';
 import { echap, aujourdhui, dateDe, ajouterJours, heureCourte, texteRecurrence, RANGS_HORIZON, horizonSelonEcheance, calculerDeplacement, echoInutile, cleProjet, ligneComplete } from './logique.js?v=5';
-import { rendreMarkdown, texteSimple, tempsDeLecture, ouvrirEcrivain, brancherImages, brancherLiens, retroliens, renommerLiens, creerNoteLiee, fermerEcrivain, cleTitre, liensDe } from './editeur.js?v=4';
+import { rendreMarkdown, texteSimple, tempsDeLecture, ouvrirEcrivain, brancherImages, brancherLiens, retroliens, renommerLiens, creerNoteLiee, fermerEcrivain, cleTitre, liensDe } from './editeur.js?v=5';
 
 brancherImages(sb);
 // Liens entre notes [[Titre]] : un clic ouvre la note (ou la crée si elle n'existe pas encore).
