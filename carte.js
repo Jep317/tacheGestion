@@ -1761,7 +1761,9 @@ function dessinerFrise() {
     html += `<div class="tete-ligne" style="--teinte: var(${l.couleur >= 0 ? '--c' + l.couleur : '--discret'})"><span>${echap(l.nom)}</span><span class="compte">${dans.length || ''}</span></div>`;
     html += colsAffichees.map((c) => {
       const ici = dans.filter((t) => colonneDe(t) === c.cle).sort(tri);
-      return `<div class="case-frise col-${c.cle}" data-col="${c.cle}" data-cat="${l.cle}">${ici.map((t) => htmlTache(t, c.cle)).join('')}</div>`;
+      const plus = c.cle === 'a_trier' || c.cle === 'retard' ? ''
+        : `<button type="button" class="ajout-tache" data-ajout-col="${c.cle}" data-ajout-cat="${l.cle}" title="Nouvelle tâche ici (${echap(l.nom)}, ${echap(c.nom)})" aria-label="Nouvelle tâche ici">＋</button>`;
+      return `<div class="case-frise col-${c.cle}" data-col="${c.cle}" data-cat="${l.cle}">${ici.map((t) => htmlTache(t, c.cle)).join('')}${plus}</div>`;
     }).join('');
   }
   if (!toutes.length) html = '<div class="carte-vide">Aucune tâche en cours.</div>';
@@ -1807,6 +1809,47 @@ function deplacerTache(item, cible) {
   const action = 'horizon' in champs || 'echeance' in champs ? 'deplace' : 'modifie';
   modifier(item, champs, action, 'Déplacée : ' + messages.join(', ') + '.');
 }
+
+// ---------- ajouter une tâche : « ＋ Tâche » (à trier, Claude la range) ou ＋ dans une case (catégorie et colonne choisies) ----------
+let ajoutTache = null; // { col, cat } ou {} pour « à trier »
+function ouvrirAjoutTache(cible = {}) {
+  ajoutTache = cible;
+  const f = $('#nouvelle-tache');
+  const col = cible.col && colonnes().find((c) => c.cle === cible.col);
+  const cat = cible.col ? (cible.cat ? categorie(cible.cat)?.nom : 'Sans catégorie') : '';
+  f.querySelector('.ou').textContent = col ? `${cat} · ${col.nom}` : 'À trier : Claude la rangera';
+  f.hidden = false;
+  f.texte.value = '';
+  f.texte.focus();
+}
+function fermerAjoutTache() { $('#nouvelle-tache').hidden = true; ajoutTache = null; }
+$('#btn-nouvelle-tache').addEventListener('click', () => ouvrirAjoutTache({}));
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-ajout-col]');
+  if (b) { e.stopPropagation(); ouvrirAjoutTache({ col: b.dataset.ajoutCol, cat: b.dataset.ajoutCat || null }); return; }
+  if (e.target.closest('[data-fermer-ajout]')) fermerAjoutTache();
+}, true);
+$('#nouvelle-tache').addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); fermerAjoutTache(); } });
+$('#nouvelle-tache').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const texte = e.target.texte.value.trim();
+  if (!texte || !ajoutTache) return;
+  const { col, cat } = ajoutTache;
+  const ligne = { texte_brut: texte, type: 'tache', source: 'app' };
+  if (col) {
+    // Rangée tout de suite : titre, catégorie et horizon de la case (« Aujourd'hui » : échéance aujourd'hui).
+    Object.assign(ligne, { titre: texte, etat: 'a_faire', categorie_id: cat || null, horizon: HORIZON_DE_COLONNE[col] });
+    if (col === 'auj') ligne.echeance = aujourdhui();
+  }
+  const { data, error } = await sb.from('items').insert(ligne).select('id').single();
+  if (error) { toast('Ajout impossible : ' + error.message); return; }
+  await journal(data.id, 'cree', null, ligne);
+  fermerAjoutTache();
+  toast(col ? 'Tâche ajoutée.' : 'Tâche ajoutée. Claude la rangera.');
+  await charger();
+  // Rangée : sa fiche s'ouvre à droite pour régler le reste (échéance, rappel, sous-tâches…).
+  if (col && trouver(data.id)) montrerApercu(trouver(data.id));
+});
 
 async function terminer(item) {
   if (sousTachesDe(item.id).length) { toast('Elle a encore des sous-tâches : coche-les d\'abord.'); return; }

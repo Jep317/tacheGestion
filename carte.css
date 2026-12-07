@@ -440,3 +440,23 @@ body.lien-en-cours, body.lien-en-cours * { cursor: crosshair !important; }
 .haut-fiche span { font: 600 12px var(--ui); letter-spacing: .08em; text-transform: uppercase; color: var(--discret); }
 .haut-fiche .fermer-apercu { position: static; }
 .fiche-app { flex: 1; width: 100%; border: 0; background: var(--fond); }
+
+/* Ajouter une tâche : ＋ au survol d'une case de la frise, et petit champ en haut */
+.case-frise { position: relative; }
+.ajout-tache {
+  align-self: flex-start; border: 1px dashed var(--ligne); background: none; color: var(--pale);
+  width: 30px; height: 30px; border-radius: 50%; font-size: 17px; line-height: 1; cursor: pointer; opacity: 0; transition: opacity .15s;
+}
+.case-frise:hover .ajout-tache, .ajout-tache:focus-visible { opacity: 1; }
+.ajout-tache:hover { color: var(--texte); border-color: var(--discret); background: var(--survol); }
+@media (hover: none) { .ajout-tache { opacity: .55; } }
+.nouvelle-tache {
+  position: fixed; top: 64px; left: 50%; transform: translateX(-50%); z-index: 40; width: min(560px, calc(100% - 24px));
+  display: grid; grid-template-columns: 1fr auto auto; gap: 8px; align-items: center;
+  background: var(--fond); border: 1px solid var(--ligne); border-radius: 14px; padding: 10px 10px 12px 14px;
+  box-shadow: 0 12px 36px rgba(0, 0, 0, .14);
+}
+.nouvelle-tache[hidden] { display: none; }
+.nouvelle-tache .ou { grid-column: 1 / -1; margin: 0; font-size: 12.5px; color: var(--discret); }
+.nouvelle-tache input { font: 16px var(--ui); padding: 9px 12px; border: 1px solid var(--ligne); border-radius: 10px; background: var(--fond); color: var(--texte); min-width: 0; }
+.nouvelle-tache .fermer-apercu { position: static; }

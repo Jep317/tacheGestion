@@ -25,6 +25,7 @@
     <input id="carte-recherche" type="search" placeholder="Rechercher…" autocomplete="off">
     <div class="carte-outils">
       <button type="button" id="btn-nouvelle-note" class="outil" title="Nouvelle note (Claude la rangera)" data-pour="notes">＋ Note</button>
+      <button type="button" id="btn-nouvelle-tache" class="outil" title="Nouvelle tâche (Claude la rangera)" data-pour="taches">＋ Tâche</button>
       <button type="button" id="btn-zoom-moins" class="outil" title="Dézoomer (−)" data-pour="notes taches">−</button>
       <button type="button" id="btn-tout-voir" class="outil" title="Tout voir (0)" data-pour="notes">Tout voir</button>
       <button type="button" id="btn-zoom-plus" class="outil" title="Zoomer (+)" data-pour="notes taches">+</button>
@@ -48,6 +49,12 @@
     <div id="frise" class="frise"></div>
   </main>
 
+  <form id="nouvelle-tache" class="nouvelle-tache" hidden autocomplete="off">
+    <p class="ou"></p>
+    <input name="texte" maxlength="200" placeholder="Nouvelle tâche…" enterkeyhint="done" aria-label="Nouvelle tâche">
+    <button type="submit" class="principal">Ajouter</button>
+    <button type="button" class="fermer-apercu" data-fermer-ajout aria-label="Annuler" title="Annuler (Échap)">✕</button>
+  </form>
   <aside id="apercu" class="apercu" hidden></aside>
   <aside id="sequences" class="apercu sequences-panneau" hidden></aside>
   <div id="toast" class="toast" role="status" hidden></div>
