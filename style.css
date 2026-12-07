@@ -249,7 +249,7 @@ select { font: inherit; font-size: 14px; color: var(--texte); background: var(--
   font-size: 26px;
   color: var(--texte);
   font-family: var(--serif);
-  font-weight: 700;
+  font-weight: 400;
   letter-spacing: -.015em;
   line-height: 1.2;
 }
