@@ -408,6 +408,15 @@ function raccourciLisible(r) {
   return r.split('+').map((p) => NOMS_TOUCHES[p] || p.replace(/^num(\d)$/, 'Pavé $1')).join('+');
 }
 
+// Notification Windows (près de l'horloge) qui montre le raccourci enregistré.
+const NOMS_ACTIONS = { ajout: 'Ajout rapide', panneau: 'Afficher / masquer le panneau' };
+function notifierRaccourcis(quoi) {
+  if (!Notification.isSupported()) return;
+  const r = raccourcis();
+  const lignes = (quoi ? [quoi] : Object.keys(NOMS_ACTIONS)).map((q) => `${NOMS_ACTIONS[q]} : ${raccourciLisible(r[q])}`);
+  new Notification({ title: 'Raccourci enregistré', body: lignes.join('\n') }).show();
+}
+
 // Fenêtre « Choisir les raccourcis… » : on appuie sur la touche voulue, le panneau l'essaie tout de suite.
 let fenetreRaccourcis = null;
 function choisirRaccourcis() {
@@ -436,6 +445,7 @@ function choisirRaccourcis() {
         enregistrer({ raccourcis: null });
         const pris = brancherRaccourcis();
         afficher(pris.length ? 'Raccourcis remis, mais un autre programme en utilise un.' : 'Raccourcis d\'origine remis.', pris.length ? 'erreur' : 'ok');
+        if (!pris.length) notifierRaccourcis();
         if (icone) icone.setToolTip(`Tâches (${raccourciLisible(raccourcis().panneau)})`);
       } else if (action === 'choisir' && ACTIONS[quoi] && acc) {
         const nouveau = decodeURIComponent(acc);
@@ -453,6 +463,7 @@ function choisirRaccourcis() {
             afficher(`${raccourciLisible(nouveau)} est déjà pris par un autre programme (ou réservé par Windows). Essaie-en un autre.`, 'erreur');
           } else {
             afficher(`C'est fait : ${raccourciLisible(nouveau)}. Essaie-le !`, 'ok');
+            notifierRaccourcis(quoi);
           }
           if (icone) icone.setToolTip(`Tâches (${raccourciLisible(raccourcis().panneau)})`);
         }
