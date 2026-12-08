@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Raccourcis clavier</title>
+<!-- Fenêtre « Choisir les raccourcis… » (menu de l'icône près de l'horloge). On appuie sur la touche
+     ou la combinaison voulue : elle est lue telle que Windows la voit (code de touche virtuelle), donc
+     elle marche avec n'importe quelle disposition (AZERTY, BÉPO…) et n'importe quel clavier. -->
+<style>
+  :root { --fond: #ffffff; --texte: #242424; --discret: #6b6b6b; --ligne: #e3e3e3; --accent: #1f7a55; --alerte: #c0392b; --survol: #f3f3f1; }
+  @media (prefers-color-scheme: dark) { :root { --fond: #1a1a1a; --texte: #e6e6e6; --discret: #9b9b9b; --ligne: #333; --accent: #5fc49a; --alerte: #ef8a7a; --survol: #242424; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 18px 20px; background: var(--fond); color: var(--texte); font: 14.5px/1.45 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; }
+  h1 { font-size: 17px; margin: 0 0 4px; }
+  p.discret { color: var(--discret); margin: 0 0 14px; font-size: 13px; }
+  .ligne { display: grid; grid-template-columns: 1fr auto auto; align-items: center; gap: 10px; padding: 10px 0; border-top: 1px solid var(--ligne); }
+  .nom b { display: block; }
+  .nom span { color: var(--discret); font-size: 12.5px; }
+  kbd { font: 600 13px "Segoe UI", system-ui, sans-serif; background: var(--survol); border: 1px solid var(--ligne); border-radius: 6px; padding: 3px 8px; white-space: nowrap; }
+  kbd.attente { color: var(--accent); border-color: var(--accent); }
+  button { font: inherit; font-size: 13px; border: 1px solid var(--ligne); background: none; color: var(--texte); border-radius: 999px; padding: 3px 12px; cursor: pointer; }
+  button:hover { background: var(--survol); }
+  #message { min-height: 2.9em; margin: 10px 0 0; font-size: 13px; color: var(--discret); }
+  #message.ok { font-size: 15px; font-weight: 600; }
+  #message.erreur { color: var(--alerte); }
+  #message.ok { color: var(--accent); }
+  .pied { display: flex; justify-content: space-between; margin-top: 6px; }
+</style>
+</head>
+<body>
+  <h1>Raccourcis clavier</h1>
+  <p class="discret">Clique sur « Changer », puis appuie sur la touche ou la combinaison voulue. Échap pour annuler.</p>
+
+  <div class="ligne" data-quoi="ajout">
+    <div class="nom"><b>Ajout rapide</b><span>petite fenêtre pour ajouter une tâche ou une note</span></div>
+    <kbd></kbd><button type="button">Changer</button>
+  </div>
+  <div class="ligne" data-quoi="panneau">
+    <div class="nom"><b>Afficher / masquer le panneau</b><span>devant, ou caché si on rappuie</span></div>
+    <kbd></kbd><button type="button">Changer</button>
+  </div>
+
+  <p id="message" role="status"></p>
+  <div class="pied">
+    <button type="button" id="defaut">Remettre Ctrl+Alt+N et Ctrl+Alt+T</button>
+    <button type="button" id="fermer">Fermer</button>
+  </div>
+
+<script>
+  // Codes de touche (keyCode, c'est-à-dire la touche virtuelle Windows) → nom compris par Electron.
+  const NOMS = { 8: 'Backspace', 9: 'Tab', 13: 'Return', 32: 'Space', 33: 'PageUp', 34: 'PageDown', 35: 'End', 36: 'Home',
+    37: 'Left', 38: 'Up', 39: 'Right', 40: 'Down', 45: 'Insert', 46: 'Delete', 144: 'Numlock', 145: 'Scrolllock',
+    96: 'num0', 97: 'num1', 98: 'num2', 99: 'num3', 100: 'num4', 101: 'num5', 102: 'num6', 103: 'num7', 104: 'num8', 105: 'num9',
+    106: 'nummult', 107: 'numadd', 109: 'numsub', 110: 'numdec', 111: 'numdiv',
+    173: 'VolumeMute', 174: 'VolumeDown', 175: 'VolumeUp', 176: 'MediaNextTrack', 177: 'MediaPreviousTrack', 178: 'MediaStop', 179: 'MediaPlayPause' };
+  // Touches qu'on peut prendre seules (sans Ctrl, Alt, Maj ni Win) sans gêner la frappe.
+  const SEULES = /^(F\d+|Scrolllock|Media\w+|Volume\w+)$/;
+
+  function nomTouche(code) {
+    if (code >= 65 && code <= 90) return String.fromCharCode(code);
+    if (code >= 48 && code <= 57) return String.fromCharCode(code);
+    if (code >= 112 && code <= 135) return 'F' + (code - 111);
+    return NOMS[code] || null;
+  }
+  const LISIBLE = { Control: 'Ctrl', Shift: 'Maj', Super: 'Win', Return: 'Entrée', Space: 'Espace', Scrolllock: 'Arrêt défil',
+    Numlock: 'Verr num', Insert: 'Inser', Delete: 'Suppr', Backspace: 'Retour arrière', PageUp: 'Page préc', PageDown: 'Page suiv',
+    Home: 'Début', End: 'Fin', Left: '←', Right: '→', Up: '↑', Down: '↓' };
+  function lisible(acc) {
+    return acc.split('+').map((p) => LISIBLE[p] || p.replace(/^num(\d)$/, 'Pavé $1')).join('+');
+  }
+
+  let etat = {};
+  let capture = null; // 'ajout' | 'panneau' pendant qu'on attend une touche
+  const msg = document.getElementById('message');
+  function message(t, classe = '') { msg.textContent = t; msg.className = classe; }
+
+  // Appelé par le panneau (état à jour, et résultat du dernier choix).
+  window.afficher = (nouvelEtat, texte, classe) => {
+    etat = nouvelEtat;
+    for (const l of document.querySelectorAll('.ligne')) {
+      const k = l.querySelector('kbd');
+      k.textContent = lisible(etat[l.dataset.quoi]);
+      k.className = '';
+      l.querySelector('button').textContent = 'Changer';
+    }
+    if (texte !== undefined) message(texte, classe);
+  };
+
+  function finirCapture() {
+    if (!capture) return;
+    capture = null;
+    window.open('taches://raccourci/capture/fin');
+    window.afficher(etat);
+  }
+
+  for (const l of document.querySelectorAll('.ligne')) {
+    l.querySelector('button').addEventListener('click', () => {
+      if (capture === l.dataset.quoi) { finirCapture(); message(''); return; }
+      if (capture) finirCapture();
+      capture = l.dataset.quoi;
+      window.open('taches://raccourci/capture/debut'); // les raccourcis actuels sont suspendus pendant le choix
+      const k = l.querySelector('kbd');
+      k.textContent = 'Appuie…';
+      k.className = 'attente';
+      l.querySelector('button').textContent = 'Annuler';
+      message('Appuie sur la touche ou la combinaison (Échap pour annuler).');
+    });
+  }
+
+  document.addEventListener('keydown', (e) => {
+    if (!capture) return;
+    e.preventDefault();
+    if ([16, 17, 18, 91, 92, 225].includes(e.keyCode)) return; // touche de modification seule : on attend la suite
+    if (e.key === 'Escape' && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey) { finirCapture(); message(''); return; }
+    const touche = nomTouche(e.keyCode);
+    if (!touche) {
+      message(e.keyCode === 19 ? 'La touche Pause ne peut pas servir de raccourci. Essaie Arrêt défil ou une touche F.' :
+        'Cette touche ne peut pas servir de raccourci. Essaie une lettre avec Ctrl+Alt, une touche F ou Arrêt défil.', 'erreur');
+      return;
+    }
+    const mods = [];
+    if (e.ctrlKey) mods.push('Control');
+    if (e.altKey) mods.push('Alt');
+    if (e.shiftKey) mods.push('Shift');
+    if (e.metaKey) mods.push('Super');
+    const sansCtrlAltWin = !e.ctrlKey && !e.altKey && !e.metaKey;
+    if (sansCtrlAltWin && !SEULES.test(touche)) {
+      message('Seule ou avec Maj, cette touche gênerait la frappe. Ajoute Ctrl, Alt ou Win, ou prends une touche F ou Arrêt défil.', 'erreur');
+      return;
+    }
+    const acc = [...mods, touche].join('+');
+    const quoi = capture;
+    capture = null;
+    window.open('taches://raccourci/choisir/' + quoi + '/' + encodeURIComponent(acc));
+  }, true);
+
+  document.getElementById('defaut').addEventListener('click', () => { capture = null; window.open('taches://raccourci/defaut'); });
+  document.getElementById('fermer').addEventListener('click', () => window.close());
+</script>
+</body>
+</html>

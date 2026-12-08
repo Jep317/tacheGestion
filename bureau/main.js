@@ -1,8 +1,9 @@
 // Tâches sur le bureau Windows : un panneau qui affiche l'appli web (même liste, même compte),
 // à droite de l'écran, qu'on montre ou cache au clavier.
 //   Ctrl+Alt+T : afficher / masquer le panneau
-//   Ctrl+Alt+N : ouvrir le panneau directement dans le champ d'ajout
-//   Échap      : masquer le panneau
+//   Ctrl+Alt+N : petite fenêtre « Ajout rapide » (une tâche ou une note), par-dessus l'appli en cours
+//   Échap      : masquer le panneau ou la petite fenêtre
+// Les deux raccourcis se changent dans le menu de l'icône (« Choisir les raccourcis… »).
 // L'icône près de l'horloge donne les mêmes actions, plus « Toujours au premier plan »,
 // « Lancer au démarrage de Windows » et « Quitter ».
 const { app, BrowserWindow, Tray, Menu, globalShortcut, nativeImage, screen, shell, Notification, clipboard } = require('electron');
@@ -11,8 +12,7 @@ const fs = require('fs');
 const { autoUpdater } = require('electron-updater');
 
 const ADRESSE = 'https://jep317.github.io/tacheGestion/';
-const RACCOURCI_PANNEAU = 'Control+Alt+T';
-const RACCOURCI_AJOUT = 'Control+Alt+N';
+const RACCOURCIS_DEFAUT = { panneau: 'Control+Alt+T', ajout: 'Control+Alt+N' };
 const LARGEUR = 420;
 const BARRE = { width: 150, height: 36 }; // panneau réduit : une petite barre « Tâches »
 
@@ -33,8 +33,9 @@ app.userAgentFallback = app.userAgentFallback
   .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
   .replace(/[^\x20-\x7e]/g, '') +
   // Marqueur lu par le site : il n'affiche le bouton « masquer » que dans un panneau qui sait le traiter.
-  ' TachesPanneau/4'; // 2 : sait aussi verrouiller la position ; 3 : sait se réduire en petite barre ;
-                      // 4 : sait ouvrir une note en grand dans sa propre fenêtre (taches://ecrire/<id>)
+  ' TachesPanneau/5'; // 2 : sait aussi verrouiller la position ; 3 : sait se réduire en petite barre ;
+                      // 4 : sait ouvrir une note en grand dans sa propre fenêtre (taches://ecrire/<id>) ;
+                      // 5 : petite fenêtre « Ajout rapide » (taches://ajout/fermer, taches://ajout/completer/<id>)
 const premiereInstance = app.requestSingleInstanceLock();
 if (!premiereInstance) app.quit();
 
@@ -306,17 +307,171 @@ function basculer() {
   else if (fenetre.isFocused()) fenetre.hide();
   else montrer(); // visible mais derrière d'autres fenêtres : on le ramène devant
 }
+// ---------- petite fenêtre « Ajout rapide » ----------
+// Une petite carte au premier plan, sur le côté droit de l'écran où se trouve la souris : un champ pour
+// ajouter une tâche ou une note sans ouvrir tout le panneau. Créée une fois, puis seulement montrée ou cachée
+// (le texte pas encore envoyé reste). Échap, un clic ailleurs ou un ajout la cachent, et Windows rend
+// la main à l'appli d'avant.
+const AJOUT = { width: 400, height: 172 };
+let fenetreAjout = null;
+function cadreAjout() {
+  const memo = reglages.ajoutPlace;
+  if (memo && cadreValide({ ...memo, ...AJOUT })) return { ...memo, ...AJOUT };
+  const zone = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
+  return { x: zone.x + zone.width - AJOUT.width - 24, y: zone.y + Math.round(zone.height * 0.22), ...AJOUT };
+}
+function creerFenetreAjout() {
+  const f = new BrowserWindow({
+    ...cadreAjout(),
+    show: false,
+    frame: false,
+    resizable: false,
+    minimizable: false,
+    maximizable: false,
+    skipTaskbar: true,
+    alwaysOnTop: true,
+    transparent: false,
+    title: 'Ajout rapide',
+    icon: path.join(__dirname, 'icone.png'),
+    backgroundColor: '#ffffff',
+    webPreferences: { contextIsolation: true, sandbox: true, spellcheck: true },
+  });
+  f.setAlwaysOnTop(true, 'floating');
+  menuClicDroit(f.webContents);
+  f.loadURL(ADRESSE + 'ajout.html');
+  f.webContents.setWindowOpenHandler(({ url }) => {
+    if (url === 'taches://ajout/fermer') cacherAjout();
+    else if (url.startsWith('taches://ajout/completer/')) {
+      cacherAjout();
+      completerDansPanneau(decodeURIComponent(url.slice('taches://ajout/completer/'.length)));
+    } else if (/^https?:/.test(url)) shell.openExternal(url);
+    return { action: 'deny' };
+  });
+  f.webContents.on('will-navigate', (e, url) => { if (!url.startsWith(ADRESSE)) e.preventDefault(); });
+  f.webContents.on('did-fail-load', (_e, code, _d, _u, principal) => {
+    if (principal && code !== -3) setTimeout(() => { if (!f.isDestroyed()) f.loadURL(ADRESSE + 'ajout.html'); }, 30000);
+  });
+  f.webContents.on('before-input-event', (e, entree) => {
+    if (entree.type === 'keyDown' && entree.key === 'Escape') { e.preventDefault(); cacherAjout(); }
+  });
+  f.on('blur', () => { if (f.isVisible()) cacherAjout(); });
+  f.on('moved', () => { const b = f.getBounds(); enregistrer({ ajoutPlace: { x: b.x, y: b.y } }); });
+  f.on('close', (e) => { if (!quitter) { e.preventDefault(); cacherAjout(); } });
+  return f;
+}
+function cacherAjout() {
+  if (fenetreAjout && !fenetreAjout.isDestroyed() && fenetreAjout.isVisible()) fenetreAjout.hide();
+}
 function ajoutRapide() {
+  if (!fenetreAjout || fenetreAjout.isDestroyed()) fenetreAjout = creerFenetreAjout();
+  const f = fenetreAjout;
+  if (f.isVisible() && f.isFocused()) { cacherAjout(); return; } // rappuyer referme
+  f.setBounds(cadreAjout());
+  const ouvrir = () => {
+    f.show();
+    f.focus();
+    f.webContents.focus();
+    f.webContents.executeJavaScript('window.__ouvrir && window.__ouvrir()').catch(() => {});
+  };
+  if (f.webContents.isLoading()) f.webContents.once('did-finish-load', ouvrir);
+  else ouvrir();
+}
+// Ctrl+Entrée dans la petite fenêtre : l'élément est créé, puis ouvert en entier dans le panneau.
+function completerDansPanneau(id) {
+  if (!fenetre || !/^[0-9a-f-]{8,64}$/i.test(id)) return;
   reduire(false);
   montrer();
-  fenetre.webContents.focus();
-  fenetre.webContents.executeJavaScript(`
-    (() => {
-      const onglet = document.querySelector('[data-vue="liste"]');
-      if (onglet && onglet.getAttribute('aria-selected') !== 'true') onglet.click();
-      const s = document.querySelector('#saisie');
-      if (s) { s.focus(); s.select(); }
-    })();`).catch(() => {});
+  fenetre.webContents.executeJavaScript(`typeof window.__completer === 'function' ? (window.__completer(${JSON.stringify(id)}), true) : false`)
+    .then((ok) => { if (!ok) fenetre.loadURL(ADRESSE + '?completer=' + encodeURIComponent(id)); })
+    .catch(() => fenetre.loadURL(ADRESSE + '?completer=' + encodeURIComponent(id)));
+}
+
+// ---------- raccourcis clavier (modifiables) ----------
+function raccourcis() { return { ...RACCOURCIS_DEFAUT, ...(reglages.raccourcis || {}) }; }
+const ACTIONS = { panneau: () => basculer(), ajout: () => ajoutRapide() };
+/** Enregistre les raccourcis auprès de Windows ; renvoie ceux qu'un autre programme occupe déjà. */
+function brancherRaccourcis() {
+  globalShortcut.unregisterAll();
+  const r = raccourcis();
+  const pris = [];
+  for (const quoi of Object.keys(ACTIONS)) {
+    let ok = false;
+    try { ok = globalShortcut.register(r[quoi], ACTIONS[quoi]); } catch { ok = false; }
+    if (!ok) pris.push(quoi);
+  }
+  return pris;
+}
+const NOMS_TOUCHES = { Control: 'Ctrl', Shift: 'Maj', Super: 'Win', Return: 'Entrée', Space: 'Espace', Scrolllock: 'Arrêt défil',
+  Numlock: 'Verr num', Insert: 'Inser', Delete: 'Suppr', Backspace: 'Retour arrière', PageUp: 'Page préc', PageDown: 'Page suiv',
+  Home: 'Début', End: 'Fin', Left: '←', Right: '→', Up: '↑', Down: '↓' };
+function raccourciLisible(r) {
+  return r.split('+').map((p) => NOMS_TOUCHES[p] || p.replace(/^num(\d)$/, 'Pavé $1')).join('+');
+}
+
+// Notification Windows (près de l'horloge) qui montre le raccourci enregistré.
+const NOMS_ACTIONS = { ajout: 'Ajout rapide', panneau: 'Afficher / masquer le panneau' };
+function notifierRaccourcis(quoi) {
+  if (!Notification.isSupported()) return;
+  const r = raccourcis();
+  const lignes = (quoi ? [quoi] : Object.keys(NOMS_ACTIONS)).map((q) => `${NOMS_ACTIONS[q]} : ${raccourciLisible(r[q])}`);
+  new Notification({ title: 'Raccourci enregistré', body: lignes.join('\n') }).show();
+}
+
+// Fenêtre « Choisir les raccourcis… » : on appuie sur la touche voulue, le panneau l'essaie tout de suite.
+let fenetreRaccourcis = null;
+function choisirRaccourcis() {
+  if (fenetreRaccourcis && !fenetreRaccourcis.isDestroyed()) { fenetreRaccourcis.show(); fenetreRaccourcis.focus(); return; }
+  const f = new BrowserWindow({
+    width: 520, height: 400, resizable: false, minimizable: false, maximizable: false,
+    title: 'Raccourcis clavier', icon: path.join(__dirname, 'icone.png'), autoHideMenuBar: true, show: false,
+    webPreferences: { contextIsolation: true, sandbox: true },
+  });
+  fenetreRaccourcis = f;
+  f.setMenuBarVisibility(false);
+  const afficher = (texte, classe) => {
+    if (f.isDestroyed()) return;
+    const args = [raccourcis(), texte, classe].filter((a) => a !== undefined).map((a) => JSON.stringify(a)).join(',');
+    f.webContents.executeJavaScript(`window.afficher(${args})`).catch(() => {});
+  };
+  f.loadFile(path.join(__dirname, 'raccourcis.html'));
+  f.webContents.once('did-finish-load', () => { afficher(); f.show(); });
+  f.webContents.setWindowOpenHandler(({ url }) => {
+    const m = url.match(/^taches:\/\/raccourci\/(.+)$/);
+    if (m) {
+      const [action, quoi, acc] = m[1].split('/');
+      if (action === 'capture' && quoi === 'debut') globalShortcut.unregisterAll();
+      else if (action === 'capture' && quoi === 'fin') brancherRaccourcis();
+      else if (action === 'defaut') {
+        enregistrer({ raccourcis: null });
+        const pris = brancherRaccourcis();
+        afficher(pris.length ? 'Raccourcis remis, mais un autre programme en utilise un.' : 'Raccourcis d\'origine remis.', pris.length ? 'erreur' : 'ok');
+        if (!pris.length) notifierRaccourcis();
+        if (icone) icone.setToolTip(`Tâches (${raccourciLisible(raccourcis().panneau)})`);
+      } else if (action === 'choisir' && ACTIONS[quoi] && acc) {
+        const nouveau = decodeURIComponent(acc);
+        const avant = raccourcis();
+        const autre = quoi === 'ajout' ? 'panneau' : 'ajout';
+        if (nouveau === avant[autre]) {
+          brancherRaccourcis();
+          afficher(`${raccourciLisible(nouveau)} sert déjà à l'autre action. Choisis-en un autre.`, 'erreur');
+        } else {
+          enregistrer({ raccourcis: { ...avant, [quoi]: nouveau } });
+          const pris = brancherRaccourcis();
+          if (pris.includes(quoi)) {
+            enregistrer({ raccourcis: avant }); // un autre programme l'utilise : on garde l'ancien
+            brancherRaccourcis();
+            afficher(`${raccourciLisible(nouveau)} est déjà pris par un autre programme (ou réservé par Windows). Essaie-en un autre.`, 'erreur');
+          } else {
+            afficher(`C'est fait : ${raccourciLisible(nouveau)}. Essaie-le !`, 'ok');
+            notifierRaccourcis(quoi);
+          }
+          if (icone) icone.setToolTip(`Tâches (${raccourciLisible(raccourcis().panneau)})`);
+        }
+      }
+    }
+    return { action: 'deny' };
+  });
+  f.on('closed', () => { fenetreRaccourcis = null; brancherRaccourcis(); });
 }
 
 // ---------- icône près de l'horloge ----------
@@ -331,8 +486,10 @@ function reglerDemarrage(oui) {
 
 function construireMenu() {
   return Menu.buildFromTemplate([
-    { label: `Afficher / masquer\t${raccourciLisible(RACCOURCI_PANNEAU)}`, click: basculer },
-    { label: `Ajouter une tâche\t${raccourciLisible(RACCOURCI_AJOUT)}`, click: ajoutRapide },
+    // Le raccourci entre parenthèses : avec « \t », Windows affichait un symbole ⇥ au lieu d'un espace.
+    { label: `Afficher / masquer  (${raccourciLisible(raccourcis().panneau)})`, click: basculer },
+    { label: `Ajout rapide  (${raccourciLisible(raccourcis().ajout)})`, click: ajoutRapide },
+    { label: 'Choisir les raccourcis…', click: choisirRaccourcis },
     { label: 'Recharger', click: () => { horsLigne = false; fenetre.loadURL(ADRESSE); } },
     { type: 'separator' },
     {
@@ -359,12 +516,11 @@ function construireMenu() {
     { label: 'Quitter', click: () => { quitter = true; app.quit(); } },
   ]);
 }
-function raccourciLisible(r) { return r.replace('Control', 'Ctrl'); }
 
 function creerIcone() {
   const image = nativeImage.createFromPath(path.join(__dirname, 'icone.png')).resize({ width: 32, height: 32 });
   icone = new Tray(image);
-  icone.setToolTip(`Tâches (${raccourciLisible(RACCOURCI_PANNEAU)})`);
+  icone.setToolTip(`Tâches (${raccourciLisible(raccourcis().panneau)})`);
   icone.on('click', basculer);
   icone.on('right-click', () => icone.popUpContextMenu(construireMenu()));
 }
@@ -424,20 +580,20 @@ app.whenReady().then(() => {
   creerFenetre({ visible: auDemarrage ? true : 'actif' });
   creerIcone();
 
-  const ok1 = globalShortcut.register(RACCOURCI_PANNEAU, basculer);
-  const ok2 = globalShortcut.register(RACCOURCI_AJOUT, ajoutRapide);
+  const pris = brancherRaccourcis();
+  fenetreAjout = creerFenetreAjout(); // prête d'avance : elle s'ouvre tout de suite au raccourci
 
   if (premiereFois && Notification.isSupported()) {
     new Notification({
       title: 'Tâches est installé',
-      body: `${raccourciLisible(RACCOURCI_PANNEAU)} pour afficher ou masquer la liste, ${raccourciLisible(RACCOURCI_AJOUT)} pour ajouter. ` +
+      body: `${raccourciLisible(raccourcis().panneau)} pour afficher ou masquer la liste, ${raccourciLisible(raccourcis().ajout)} pour ajouter. ` +
         'Il se lance avec Windows. Clic droit sur son icône près de l\'horloge pour les options.',
     }).show();
   }
-  if ((!ok1 || !ok2) && Notification.isSupported()) {
+  if (pris.length && Notification.isSupported()) {
     new Notification({
       title: 'Tâches : raccourci clavier indisponible',
-      body: 'Un autre programme utilise déjà ce raccourci. L\'icône près de l\'horloge fonctionne toujours.',
+      body: 'Un autre programme utilise déjà ce raccourci. Clic droit sur l\'icône près de l\'horloge, puis « Choisir les raccourcis… ».',
     }).show();
   }
 

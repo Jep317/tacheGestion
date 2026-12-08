@@ -7,7 +7,7 @@ export function boutonsPanneau() {
   const masquer = document.createElement('button');
   masquer.className = 'btn-masquer';
   masquer.type = 'button';
-  masquer.title = 'Masquer (Ctrl+Alt+T pour revenir)';
+  masquer.title = 'Masquer (le raccourci clavier le rappelle)';
   masquer.setAttribute('aria-label', 'Masquer le panneau');
   masquer.textContent = '—';
   masquer.addEventListener('click', () => window.open('taches://masquer'));
@@ -26,7 +26,7 @@ export function boutonsPanneau() {
   // En petite barre, le panneau ajoute .reduit au body : on ne montre plus que la barre, sans aucune tâche.
   if (/TachesPanneau\/([3-9]|\d\d)/.test(navigator.userAgent)) {
     masquer.textContent = '✕';
-    masquer.title = 'Masquer complètement (Ctrl+Alt+T pour revenir)';
+    masquer.title = 'Masquer complètement (le raccourci clavier le rappelle)';
     const reduire = document.createElement('button');
     reduire.className = 'btn-reduire';
     reduire.type = 'button';

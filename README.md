@@ -34,7 +34,7 @@ Chaque action de l'appli est inscrite dans la table `journal` avec `par = 'appli
 Petite appli Windows (Electron) qui affiche cette même appli web dans un panneau à droite de l'écran.
 Rien à recompiler quand l'appli web change : le panneau charge toujours la version en ligne.
 
-- **Ctrl+Alt+T** : afficher / masquer le panneau. **Ctrl+Alt+N** : ouvrir directement le champ d'ajout. **Échap** : masquer.
+- **Ctrl+Alt+T** : afficher / masquer le panneau. **Ctrl+Alt+N** : petite fenêtre « Ajout rapide » (tâche ou note ; Entrée ajoute, Ctrl+Entrée complète, Tab change le type). **Échap** : masquer. Les deux raccourcis se changent par l'icône près de l'horloge, « Choisir les raccourcis… » (n'importe quelle touche ou combinaison, quelle que soit la disposition du clavier).
 - Se lance avec Windows (désactivable). Icône près de l'horloge : clic pour afficher, clic droit pour les options
   (toujours au premier plan, démarrage avec Windows, remettre à droite, quitter).
 - On déplace le panneau par son en-tête et on le redimensionne par ses bords ; position et taille sont retenues.
