@@ -1638,6 +1638,8 @@ function arreterDictee() { dictee.arreter(); }
 let itemDemande = new URLSearchParams(location.search).get('item');
 // ?completer=<id> (bouton « Compléter » de l'appli Android) : la fiche ou l'écriture de l'élément qu'on vient de créer.
 let completerDemande = new URLSearchParams(location.search).get('completer');
+// Ctrl+Entrée dans la petite fenêtre « Ajout rapide » du panneau Windows : même chose, sans recharger la page.
+window.__completer = (id) => { completerDemande = id; charger(); };
 function montrerItem(id) {
   const item = etat.items.find((i) => i.id === id);
   if (!item) return;

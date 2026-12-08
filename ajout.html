@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Ajout rapide</title>
+  <link rel="icon" href="icons/icon-192.png">
+  <!-- Petite fenêtre « Ajout rapide » du panneau Windows (raccourci clavier) : un champ, et c'est tout.
+       Marche aussi dans un navigateur ordinaire. -->
+  <style>
+    @font-face { font-family: "Inter"; font-style: normal; font-weight: 100 900; font-display: swap; src: url(polices/inter.woff2) format("woff2"); }
+    :root {
+      --fond: #ffffff; --texte: #242424; --discret: #6b6b6b; --ligne: #e3e3e3; --accent: #1f7a55; --accent-texte: #ffffff;
+      --survol: #f3f3f1; --alerte: #c0392b; --encre: #191919; --encre-texte: #ffffff;
+      --ui: Inter, "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; color-scheme: light;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root { --fond: #1a1a1a; --texte: #e6e6e6; --discret: #9b9b9b; --ligne: #333; --accent: #5fc49a; --accent-texte: #0f1513;
+              --survol: #242424; --alerte: #ef8a7a; --encre: #f0f0f0; --encre-texte: #121212; color-scheme: dark; }
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; }
+    body { background: var(--fond); color: var(--texte); font: 15px/1.45 var(--ui); -webkit-font-smoothing: antialiased;
+           display: flex; flex-direction: column; padding: 10px 12px 10px; gap: 8px; overflow: hidden;
+           border: 1px solid var(--ligne); border-radius: 10px; user-select: none; }
+    .haut { display: flex; align-items: center; gap: 6px; -webkit-app-region: drag; }
+    .haut .titre { font-weight: 600; font-size: 13px; color: var(--discret); margin-right: auto; }
+    .types { display: flex; gap: 2px; background: var(--survol); border-radius: 999px; padding: 2px; -webkit-app-region: no-drag; }
+    .types button { border: 0; background: none; color: var(--discret); font: inherit; font-size: 12.5px; padding: 2px 10px;
+                    border-radius: 999px; cursor: pointer; }
+    .types button[aria-pressed="true"] { background: var(--encre); color: var(--encre-texte); }
+    textarea { flex: 1; width: 100%; resize: none; border: 1px solid var(--ligne); border-radius: 8px; padding: 8px 10px;
+               background: transparent; color: var(--texte); font: inherit; font-size: 15.5px; outline: none; user-select: text; }
+    textarea:focus { border-color: var(--accent); }
+    .bas { display: flex; align-items: center; gap: 8px; }
+    .aide { font-size: 12px; color: var(--discret); margin-right: auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .aide.ok { color: var(--accent); font-weight: 600; }
+    .aide.erreur { color: var(--alerte); }
+    .bas button { border: 1px solid var(--ligne); background: none; color: var(--texte); font: inherit; font-size: 13px;
+                  padding: 3px 12px; border-radius: 999px; cursor: pointer; }
+    .bas button.principal { background: var(--accent); border-color: var(--accent); color: var(--accent-texte); font-weight: 600; }
+    .bas button:disabled { opacity: .5; cursor: default; }
+  </style>
+</head>
+<body>
+  <div class="haut">
+    <span class="titre">Ajout rapide</span>
+    <div class="types" role="group" aria-label="Type">
+      <button type="button" data-type="" aria-pressed="true" title="Claude décide si c'est une tâche ou une note">Vrac</button>
+      <button type="button" data-type="tache" aria-pressed="false">Tâche</button>
+      <button type="button" data-type="note" aria-pressed="false">Note</button>
+    </div>
+  </div>
+  <textarea id="saisie" placeholder="Une tâche, une note, une idée…" spellcheck="true" autofocus></textarea>
+  <div class="bas">
+    <span id="aide" class="aide" role="status">Tab : type · Échap : fermer</span>
+    <button type="button" id="btn-completer" title="Créer et ouvrir tout de suite en entier dans le panneau (Ctrl + Entrée)">Compléter</button>
+    <button type="button" id="btn-ajouter" class="principal" title="Ajouter : Claude le rangera (Entrée)">Ajouter</button>
+  </div>
+  <script type="module">import('./ajout.js?v=' + Date.now());</script>
+</body>
+</html>
