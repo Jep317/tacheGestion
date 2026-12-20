@@ -39,3 +39,21 @@ jobs:
       - name: Tests fonctionnels
         working-directory: tests
         run: node --test fonctionnel/*.test.mjs
+
+  # Version travail (dossier travail/) : serveur local + base PGlite qui rejoue tous les fichiers supabase/*.sql.
+  # Une PR qui casserait la version travail (nouvelle migration qui ne passe pas, méthode Supabase inconnue de local.js) échoue ici.
+  travail:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Installer
+        working-directory: travail
+        run: npm ci --no-audit --no-fund
+      - name: Tests de la version travail
+        working-directory: travail
+        run: node --test tests/*.test.mjs
+        env:
+          TZ: Europe/Paris

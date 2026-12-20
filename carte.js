@@ -4,7 +4,7 @@
 // Tâches : une frise chronologique (en retard, aujourd'hui, cette semaine, ce mois-ci, plus tard, un jour),
 //   une ligne par catégorie. Glisser une tâche change son horizon ou sa catégorie.
 // Pour retirer l'essai : supprimer carte.html, carte.js, carte.css et le bouton « Carte » d'app.js / index.html.
-import { sb, $, lire, ecrire, toast as toastCommun, journal as journalCommun } from './commun.js?v=2';
+import { sb, $, lire, ecrire, toast as toastCommun, journal as journalCommun } from './commun.js?v=3';
 import { echap, aujourdhui, dateDe, ajouterJours, joursJusqua, empiler, planSequence, colonneDeDate, echoInutile, cleProjet, ligneComplete } from './logique.js?v=5';
 import { texteSimple, tempsDeLecture, ouvrirEcrivain, brancherImages, brancherLiens, renommerLiens, creerNoteLiee, fermerEcrivain, cleTitre, liensDe } from './editeur.js?v=5';
 

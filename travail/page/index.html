@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Tâches · version travail</title>
+  <link rel="stylesheet" href="../style.css">
+  <link rel="stylesheet" href="accueil.css">
+</head>
+<body>
+  <main class="accueil-travail">
+    <h1>💼 Version travail</h1>
+
+    <section id="hors-pc" hidden>
+      <p>Cette page ne s'ouvre que sur le PC du travail, là où tourne le serveur local (fenêtre « Tâches travail »).
+        Ses données restent sur ce PC.</p>
+    </section>
+
+    <div id="sur-pc" hidden>
+      <p class="actions">
+        <a class="bouton principal" href="../">Ouvrir l'appli</a>
+        <a class="bouton" id="lien-web" href="#">Montrer « 💼 Travail » dans l'appli web de ce navigateur</a>
+      </p>
+
+      <h2>État</h2>
+      <table class="etat">
+        <tr><th>Version</th><td id="e-version">…</td></tr>
+        <tr><th>Données</th><td id="e-dossier">…</td></tr>
+        <tr><th>Éléments</th><td id="e-elements">…</td></tr>
+        <tr><th>Base</th><td id="e-base">…</td></tr>
+        <tr><th>Polarion</th><td id="e-polarion">…</td></tr>
+        <tr><th>GitHub de l'entreprise</th><td id="e-github">…</td></tr>
+      </table>
+    </div>
+
+    <h2>Le principe</h2>
+    <ul>
+      <li>La même appli qu'à la maison : liste, horizons, sous-tâches, notes, Carte, séquences, rappels.</li>
+      <li>Les données restent sur ce PC, dans une base PostgreSQL embarquée (PGlite), avec une sauvegarde par jour gardée 7 jours.</li>
+      <li>Le serveur n'écoute que sur 127.0.0.1 : aucun autre poste ne peut le joindre, aucun autre site ne peut lire la base.</li>
+      <li>Une amélioration faite à la maison arrive ici avec le code ; les changements de base (fichiers SQL) s'appliquent tout seuls au démarrage.</li>
+      <li>Pas de courses, d'agenda Google ni de compte ici : ce sont des choses de la maison.</li>
+    </ul>
+
+    <h2>Ce qui est prêt</h2>
+    <ul>
+      <li>Serveur local, base locale, appli complète en mode travail.</li>
+      <li>Lien « 💼 Travail » dans l'appli web, visible seulement dans un navigateur de ce PC et quand le serveur tourne.</li>
+      <li>Table des liens vers Polarion et GitHub (vide pour l'instant, prête pour les connecteurs).</li>
+    </ul>
+
+    <h2>À venir</h2>
+    <ol>
+      <li><b>Polarion</b> : tes tickets assignés et leurs user stories, une vue Kanban (une colonne par statut), notes et code versionné par ticket.
+        Une tâche pourra être liée à rien, à un projet (Sujet), à une US, à un ticket ou à une autre tâche.</li>
+      <li><b>GitHub de l'entreprise</b> : issues assignées, PR où ta relecture est demandée.</li>
+      <li>Jetons rangés dans le coffre de Windows, saisis une fois dans un écran de réglages ici.</li>
+      <li>Bouton « Mettre à jour » (paquet publié à chaque amélioration) et démarrage avec Windows.</li>
+      <li>Claude sur ce PC, si l'entreprise l'autorise (connecteur local).</li>
+    </ol>
+
+    <h2>Ce qu'il faut encore savoir</h2>
+    <ul>
+      <li>Version de Polarion, et possibilité d'y créer un jeton d'accès personnel.</li>
+      <li>GitHub de l'entreprise : serveur interne ou GitHub Enterprise Cloud.</li>
+      <li>Ce PC peut-il joindre github.com (mises à jour) ? Claude y est-il autorisé ?</li>
+    </ul>
+  </main>
+  <script type="module" src="accueil.js"></script>
+</body>
+</html>

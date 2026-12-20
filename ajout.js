@@ -1,7 +1,7 @@
 // Petite fenêtre « Ajout rapide » : ouverte par le raccourci clavier du panneau Windows.
 // Entrée = Ajouter (à trier : Claude le range), Ctrl+Entrée = Compléter (créé rangé, puis ouvert en entier
 // dans le panneau), Tab = change le type (Vrac / Tâche / Note), Échap = ferme et rend la main à l'appli d'avant.
-import { sb, lire, ecrire, journal } from './commun.js?v=2';
+import { sb, lire, ecrire, journal } from './commun.js?v=3';
 import { ligneComplete } from './logique.js?v=5';
 
 const PANNEAU = /TachesPanneau\//.test(navigator.userAgent);

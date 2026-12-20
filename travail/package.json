@@ -1,0 +1,15 @@
+{
+  "name": "taches-travail",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Version travail de l'appli Tâches : serveur local, données sur ce PC seulement.",
+  "type": "module",
+  "scripts": {
+    "start": "node serveur.mjs",
+    "test": "TZ=Europe/Paris node --test tests/*.test.mjs"
+  },
+  "engines": { "node": ">=20" },
+  "dependencies": {
+    "@electric-sql/pglite": "0.6.3"
+  }
+}

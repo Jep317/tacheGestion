@@ -1,0 +1,10 @@
+.accueil-travail { max-width: 720px; margin: 0 auto; padding: 32px 20px 64px; line-height: 1.55; }
+.accueil-travail h1 { margin-bottom: 8px; }
+.accueil-travail h2 { margin-top: 32px; font-size: 1.1rem; }
+.accueil-travail li { margin: 6px 0; }
+.accueil-travail .actions { display: flex; flex-wrap: wrap; gap: 10px; margin: 18px 0; }
+.accueil-travail .bouton { display: inline-block; padding: 8px 14px; border: 1px solid currentColor; border-radius: 8px; text-decoration: none; color: inherit; }
+.accueil-travail .bouton.principal { font-weight: 600; background: var(--encre); color: var(--encre-texte); border-color: var(--encre); }
+.accueil-travail table.etat { border-collapse: collapse; width: 100%; }
+.accueil-travail table.etat th { text-align: left; font-weight: 500; padding: 6px 16px 6px 0; width: 38%; vertical-align: top; opacity: .75; }
+.accueil-travail table.etat td { padding: 6px 0; word-break: break-all; }

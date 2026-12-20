@@ -29,6 +29,11 @@ Chaque action de l'appli est inscrite dans la table `journal` avec `par = 'appli
   « Informations complémentaires », puis « Exécuter quand même ». Voir plus bas.
 - **Windows (Chrome ou Edge)**, sinon : ouvrir l'adresse, icône d'installation dans la barre d'adresse.
 
+## Version travail (`travail/`)
+
+La même appli, servie par un petit serveur sur le PC du travail, avec les données sur ce PC seulement (base PostgreSQL embarquée qui rejoue les fichiers `supabase/`).
+Lancement : `travail/demarrer.cmd`. Détails, sécurité et règles pour que les améliorations passent de la maison au travail : [travail/LISEZ-MOI.md](travail/LISEZ-MOI.md).
+
 ## Panneau Windows (`bureau/`)
 
 Petite appli Windows (Electron) qui affiche cette même appli web dans un panneau à droite de l'écran.

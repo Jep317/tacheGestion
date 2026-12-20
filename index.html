@@ -28,6 +28,7 @@
       <button type="button" id="btn-inscription" class="lien">Première fois ? Créer mon compte</button>
     </form>
     <p id="msg-connexion" class="message" role="status"></p>
+    <a class="lien lien-travail" hidden title="Version travail : ouvre l'appli de ce PC, données sur ce PC seulement">💼 Travail</a>
   </main>
 
   <!-- Appli -->
@@ -36,7 +37,7 @@
       <nav class="onglets" role="tablist">
         <button role="tab" data-vue="liste" aria-selected="true">Liste</button>
         <button role="tab" data-vue="notes" aria-selected="false">Notes</button>
-        <button role="tab" data-vue="courses" aria-selected="false">🛒 Courses</button>
+        <button role="tab" data-vue="courses" aria-selected="false" class="seulement-maison">🛒 Courses</button>
         <button type="button" id="btn-carte" class="btn-carte" title="Ouvrir la carte des notes et la frise des tâches en grand">⤢<span class="mot"> Carte</span></button>
       </nav>
       <div id="filtres" class="espaces" role="group" aria-label="Catégories"></div>
@@ -63,9 +64,11 @@
     </form>
 
     <footer class="pied">
-      <a class="lien" href="telechargements.html" target="_blank" rel="noopener">Installer les applis</a>
-      <button type="button" id="btn-avance" class="lien">Agenda et mails</button>
-      <button id="btn-deconnexion" class="lien">Se déconnecter</button>
+      <a class="lien lien-travail" hidden title="Version travail : ouvre l'appli de ce PC, données sur ce PC seulement">💼 Travail</a>
+      <a class="lien seulement-travail" href="travail/">💼 Version travail : où en est-on</a>
+      <a class="lien seulement-maison" href="telechargements.html" target="_blank" rel="noopener">Installer les applis</a>
+      <button type="button" id="btn-avance" class="lien seulement-maison">Agenda et mails</button>
+      <button id="btn-deconnexion" class="lien seulement-maison">Se déconnecter</button>
     </footer>
   </div>
 
