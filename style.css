@@ -1155,3 +1155,8 @@ body.fiche-seule #contenu { padding-top: 6px; }
 .historique-annonce[hidden] { display: none; }
 .historique-annonce button { background: none; border: 0; color: inherit; font: inherit; font-weight: 600; text-decoration: underline; cursor: pointer; padding: 0; }
 .historique-liste .historique-menu { width: auto; flex-direction: row; align-self: flex-start; padding: 9px 8px; }
+
+/* ---------- Version travail (servie par le serveur local du PC du travail, voir travail/) ---------- */
+/* Ce qui n'a de sens qu'à la maison (courses, agenda Google, compte, téléchargements) disparaît au travail, et inversement. */
+html.mode-travail .seulement-maison, html:not(.mode-travail) .seulement-travail { display: none !important; }
+.connexion .lien-travail:not([hidden]) { display: block; margin-top: 18px; text-align: center; }

@@ -1,6 +1,6 @@
 // Appli Tâches : affichage et capture rapide. C'est Claude qui trie, ordonne et met à jour la liste ;
 // l'appli ne fait qu'ajouter des éléments « à trier » et cocher ce qui est fait.
-import { sb, $, lire, ecrire, toast, journal, journalPlusieurs } from './commun.js?v=2';
+import { sb, $, lire, ecrire, toast, journal, journalPlusieurs, TRAVAIL } from './commun.js?v=3';
 import { SUPABASE_URL } from './config.js';
 import { brancherNotifications, planifierRappels, demanderPermission } from './notifications.js?v=1';
 import { brancherDictee } from './dictee.js?v=1';
@@ -74,8 +74,33 @@ function dateCourte(d) {
   return new Date(d + 'T12:00:00').toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' });
 }
 
+// ---------- version travail ----------
+// Sur le PC du travail, la page d'accueil du serveur local ouvre une fois cette appli avec « ?travail=8787 » :
+// ce navigateur retient le port et montre le lien « 💼 Travail » tant que le serveur local répond.
+// Ailleurs (maison, téléphone) rien n'est retenu, donc aucune demande n'est faite vers 127.0.0.1.
+// « ?travail=non » oublie le lien.
+async function lienTravail() {
+  if (TRAVAIL) return;
+  const params = new URLSearchParams(location.search);
+  const demande = params.get('travail');
+  if (demande !== null) {
+    if (/^\d{2,5}$/.test(demande)) ecrire('travail.port', demande);
+    else try { localStorage.removeItem('taches.travail.port'); } catch { /* navigation privée */ }
+    params.delete('travail');
+    history.replaceState(null, '', location.pathname + (params.size ? '?' + params : '') + location.hash);
+  }
+  const port = lire('travail.port');
+  if (!port) return;
+  try {
+    const rep = await fetch(`http://127.0.0.1:${port}/api/etat`, { signal: AbortSignal.timeout(1500) });
+    if (!(await rep.json()).travail) return;
+  } catch { return; } // serveur éteint : pas de lien
+  for (const a of document.querySelectorAll('.lien-travail')) { a.href = `http://127.0.0.1:${port}/`; a.hidden = false; }
+}
+
 // ---------- connexion ----------
 async function demarrer() {
+  lienTravail();
   const { data } = await sb.auth.getSession();
   afficherSelonSession(data.session);
   sb.auth.onAuthStateChange((_e, session) => afficherSelonSession(session));
@@ -229,7 +254,7 @@ async function ajouter(texte, source, type) {
   const { data, error } = await sb.from('items').insert(ligne).select('id').single();
   if (error) { toast('Ajout impossible : ' + error.message); return false; }
   await journal(data.id, 'cree', null, ligne);
-  toast(type === 'note' ? 'Note ajoutée. Claude la rangera.' : 'Ajouté. Claude le rangera.');
+  toast(TRAVAIL ? (type === 'note' ? 'Note ajoutée.' : 'Ajouté dans « À trier ».') : type === 'note' ? 'Note ajoutée. Claude la rangera.' : 'Ajouté. Claude le rangera.');
   charger();
   return true;
 }

@@ -2,10 +2,14 @@
 // le client Supabase, le stockage local, le message en bas de l'écran, le journal.
 // (La logique pure, sans navigateur, est dans logique.js.)
 import { createClient } from './vendor/supabase-js-2.45.4.js';
-import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
+import { SUPABASE_URL, SUPABASE_KEY, MODE } from './config.js';
+import { creerClientLocal } from './local.js?v=1';
 import { echap } from './logique.js?v=5';
 
-export const sb = createClient(SUPABASE_URL, SUPABASE_KEY);
+/** Version travail : servie par le serveur local du PC du travail, données sur ce PC seulement (voir travail/). */
+export const TRAVAIL = MODE === 'travail';
+export const sb = TRAVAIL ? creerClientLocal() : createClient(SUPABASE_URL, SUPABASE_KEY);
+if (TRAVAIL && typeof document !== 'undefined') document.documentElement.classList.add('mode-travail');
 export const $ = (s) => document.querySelector(s);
 
 /** Réglage gardé sur cet appareil (clé préfixée « taches. »). */
